@@ -324,6 +324,8 @@ export default function MusteriDetayScreen() {
   type Oturum = { paket_token: string | null; ilan_id: string | null; device_id: string; baslama_at: string; son_aktif_at: string; user_agent: string | null };
   const [paylasimAcik, setPaylasimAcik] = useState(false);
   const [paylasimYukleniyor, setPaylasimYukleniyor] = useState(false);
+  // Süresi dolmuşken açma denemeleri (link_dolmus_acilis)
+  const [dolmusAcilis, setDolmusAcilis] = useState<DolmusAcilisItem[]>([]);
   const [aktifToken, setAktifToken] = useState<{ token: string; expires_at: string } | null>(null);
   const [paylasimGecmisi, setPaylasimGecmisi] = useState<PaylasimGecmisiRow[]>([]);
   const [ekIlanlar, setEkIlanlar] = useState<{ id: string; baslik: string; fiyat: number; fotograflar: string[] | null; portfoy_no: string | null; durum: string | null }[]>([]);
@@ -539,7 +541,7 @@ export default function MusteriDetayScreen() {
     if (!silent) setPaylasimYukleniyor(true);
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) { if (!silent) setPaylasimYukleniyor(false); return; }
-    const [tokenRes, gecmisRes, ziyaretRes, oturumRes, linklerRes, kartRes, kartLogRes] = await Promise.all([
+    const [tokenRes, gecmisRes, ziyaretRes, oturumRes, linklerRes, kartRes, kartLogRes, dolmusRes] = await Promise.all([
       supabase.from('musteri_tokenler').select('token, expires_at').eq('user_id', session.user.id).eq('musteri_id', id).maybeSingle(),
       supabase.from('musteri_paylasim_gecmisi')
         .select('id, paylasildigi_tarih, paket_token, ilanlar(id, baslik, fiyat, fotograflar, portfoy_no, durum)')
@@ -550,7 +552,10 @@ export default function MusteriDetayScreen() {
       supabase.rpc('get_musteri_linkleri', { p_musteri_id: id }),
       supabase.rpc('get_musteri_kart_gorunumleri', { p_musteri_id: id }),
       supabase.rpc('get_musteri_kart_loglari', { p_musteri_id: id }),
+      supabase.from('link_dolmus_acilis').select('id, created_at, etiket, tur, user_agent')
+        .eq('musteri_id', id).eq('bot', false).order('created_at', { ascending: false }).limit(200),
     ]);
+    setDolmusAcilis(((dolmusRes.data ?? []) as any[]).filter(r => !isBotUA(r.user_agent)) as any);
     // robot (Google sesli okuma vb.) cihazlarını tamamen çıkar — kart verisinde UA yok, device_id ile süz
     const botDev = new Set([...((ziyaretRes.data ?? []) as any[]), ...((oturumRes.data ?? []) as any[])].filter(r => isBotUA(r.user_agent)).map(r => r.device_id));
     const insan = (r: any) => !botDev.has(r.device_id);
@@ -1835,6 +1840,7 @@ export default function MusteriDetayScreen() {
                     ziyaretler={ziyaretler}
                     kartGorunum={kartGorunum}
                     kartLog={kartLog}
+                    dolmusAcilis={dolmusAcilis}
                     oturumlari={oturumlari}
                     timelinePeriod={timelinePeriod}
                     setTimelinePeriod={setTimelinePeriod}
@@ -2569,8 +2575,39 @@ type ZiyaretItem = { paket_token: string | null; musteri_token: string | null; i
 type OturumItem = { paket_token: string | null; ilan_id: string | null; device_id: string; baslama_at: string; son_aktif_at: string; user_agent: string | null };
 type KartLogItem = { paket_token: string; ilan_id: string; device_id: string; sn: number; at: string };
 
+type DolmusAcilisItem = { id: string; created_at: string; etiket: string | null; tur: string | null; user_agent: string | null };
+
+function DolmusAcilisKart({ liste }: { liste: DolmusAcilisItem[] }) {
+  const [acik, setAcik] = useState(false);
+  if (!liste.length) return null;
+  const son = liste[0];
+  return (
+    <View style={[paylasimStyles.tokenKart, { borderColor: 'rgba(239,68,68,0.5)', backgroundColor: 'rgba(239,68,68,0.08)' }]}>
+      <TouchableOpacity onPress={() => setAcik(v => !v)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+        <Text style={{ fontSize: 20 }}>⛔</Text>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ fontSize: 13, fontWeight: '700', color: '#fca5a5' }}>Süre dolmuşken açmaya çalıştı ({liste.length} kez)</Text>
+          <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }} numberOfLines={1}>Son: {paylasimTarihGoster(son.created_at)}{son.etiket ? ` · ${son.etiket}` : ''}</Text>
+        </View>
+        <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant }}>{acik ? '▲' : '▼'}</Text>
+      </TouchableOpacity>
+      {acik && (
+        <View style={{ gap: 4, marginTop: 10 }}>
+          {liste.map(d => (
+            <View key={d.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.25)' }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.onSurface }}>{paylasimTarihKisa(d.created_at)}</Text>
+              <Text style={{ flex: 1, fontSize: 11, color: Colors.onSurface }} numberOfLines={1}>{d.tur === 'liste' ? '📋 ' : '🏠 '}{d.etiket || (d.tur === 'liste' ? 'Liste' : 'İlan')}</Text>
+              <Text style={{ fontSize: 10, color: Colors.onSurfaceVariant }}>{cihazKisa(d.user_agent)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function PaylasimBox({
-  acik, setAcik, yukleniyor, aktifToken, paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, kartLog, oturumlari,
+  acik, setAcik, yukleniyor, aktifToken, paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, kartLog, dolmusAcilis, oturumlari,
   timelinePeriod, setTimelinePeriod, onUzatAc, onDoldur, onLinkOlustur,
   isGenel, paylasilanLinkler, acikLinkler, setAcikLinkler, musteriTel, onLinkUzat, onLinkIptal, onPaylasimSil, onPaketSil,
 }: {
@@ -2583,6 +2620,7 @@ function PaylasimBox({
   ziyaretler: ZiyaretItem[];
   kartGorunum: { paket_token: string; ilan_id: string; device_id: string; toplam_sure_sn: number; son_gorulme_at: string }[];
   kartLog: KartLogItem[];
+  dolmusAcilis: DolmusAcilisItem[];
   oturumlari: OturumItem[];
   timelinePeriod: 1 | 6 | 24 | 168;
   setTimelinePeriod: (v: 1 | 6 | 24 | 168) => void;
@@ -2645,6 +2683,9 @@ function PaylasimBox({
               </View>
             </View>
           ))}
+
+          {/* Süresi dolmuşken açmaya çalıştı */}
+          <DolmusAcilisKart liste={dolmusAcilis} />
 
           {/* Paylaşılan Linkler (sadece "Genel" müşteride) */}
           {isGenel && (
