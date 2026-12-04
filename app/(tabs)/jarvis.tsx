@@ -37,7 +37,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -57,7 +57,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu',
 };
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
@@ -109,6 +109,22 @@ export default function JarvisEkran() {
   }, []));
   const [hafiza, setHafiza] = useState<{ id: string; metin: string }[]>([]);
   const [hafizaYeni, setHafizaYeni] = useState('');
+  // Geliştirme defteri: Jarvis'in fark ettiği kural çakışması / yapamadığı iş (PC'de Claude Code okur, çözer). Web: page.tsx gelAcik
+  const [gelAcik, setGelAcik] = useState(false);
+  const [gelListe, setGelListe] = useState<{ id: string; tur: string; metin: string; komut: string | null; durum: string; cozum: string | null; created_at: string }[]>([]);
+  const gelYukle = useCallback(async () => {
+    const { data } = await supabase.from('jarvis_gelistirme').select('id, tur, metin, komut, durum, cozum, created_at')
+      .order('created_at', { ascending: false }).limit(100);
+    setGelListe(data ?? []);
+  }, []);
+  useFocusEffect(useCallback(() => { gelYukle(); }, [gelYukle]));
+  const gelSayi = gelListe.filter(g => g.durum === 'acik').length;
+  function gelSil(id: string) {
+    Alert.alert('Not silinsin mi?', undefined, [
+      { text: 'Vazgeç', style: 'cancel' },
+      { text: 'Sil', style: 'destructive', onPress: async () => { await supabase.from('jarvis_gelistirme').delete().eq('id', id); gelYukle(); } },
+    ]);
+  }
   const scrollRef = useRef<ScrollViewRef>(null);
   const [alanH, setAlanH] = useState(0);
   const [alanW, setAlanW] = useState(0);
@@ -454,6 +470,13 @@ export default function JarvisEkran() {
         : await supabase.from('jarvis_hafiza').insert({ metin: String(v.metin).slice(0, 300) });
       return error?.message ?? null;
     }
+    if (kart.tur === 'gelistirme') {
+      const { error } = await supabase.from('jarvis_gelistirme').insert({
+        tur: v.tur === 'cakisma' ? 'cakisma' : 'eksik', metin: String(v.metin).slice(0, 1000), komut: v.komut ? String(v.komut).slice(0, 1000) : null,
+      });
+      if (!error) gelYukle();
+      return error?.message ?? null;
+    }
     return 'bilinmeyen kart';
   }
 
@@ -547,6 +570,17 @@ export default function JarvisEkran() {
         <Text style={styles.govde}>
           {kart.veri.islem === 'sil' ? 'Unut: ' : 'Hatırla: '}<Text style={{ fontWeight: '700' }}>“{kart.veri.metin}”</Text>
         </Text>
+      );
+    }
+    if (kart.tur === 'gelistirme') {
+      return (
+        <View>
+          <Text style={{ color: kart.veri.tur === 'cakisma' ? '#fbbf24' : '#38bdf8', fontWeight: '700', fontSize: 13 }}>
+            {kart.veri.tur === 'cakisma' ? '⚠️ Kural çakışması' : '🧩 Eksik yetenek'}
+          </Text>
+          <Text style={[styles.govde, { marginTop: 3 }]}>{kart.veri.metin}</Text>
+          <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>Onaylarsan Geliştirme Defteri'ne yazılır; PC'de Claude Code'a "geliştirme notlarına bak" de.</Text>
+        </View>
       );
     }
     if (kart.tur === 'musteri_istek') {
@@ -734,7 +768,7 @@ export default function JarvisEkran() {
                             {kart.durum === 'bekliyor' && kart.tur !== 'soru' && kart.tur !== 'ilan_goster' && (
                               <View style={{ flexDirection: 'row', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                                 <Pressable disabled={mesgul === kart.id} onPress={() => onayla(kart)} style={[styles.btn, { backgroundColor: '#34d399', borderColor: '#34d399' }]}>
-                                  <Text style={[styles.btnYazi, { color: '#03121a' }]}>{kart.tur === 'ilan_gonder' ? 'Gönder…' : FORM_KART.includes(kart.tur) ? 'Formu aç…' : 'Onayla'}</Text>
+                                  <Text style={[styles.btnYazi, { color: '#03121a' }]}>{kart.tur === 'ilan_gonder' ? 'Gönder…' : FORM_KART.includes(kart.tur) ? 'Formu aç…' : kart.tur === 'gelistirme' ? 'Not al' : 'Onayla'}</Text>
                                 </Pressable>
                                 {(kart.tur === 'not' || kart.tur === 'gorev') && !duzenle[kart.id] && (
                                   <Pressable disabled={mesgul === kart.id} style={[styles.btn, { borderColor: J.mavi }]}
@@ -826,6 +860,10 @@ export default function JarvisEkran() {
               style={[styles.btn, { borderColor: J.mavi, margin: 10, alignItems: 'center' }]}>
               <Text style={[styles.btnYazi, { color: J.mavi }]}>🧠 Hafıza</Text>
             </Pressable>
+            <Pressable onPress={() => { setYanAcik(false); gelYukle(); setTimeout(() => setGelAcik(true), 350); }}
+              style={[styles.btn, { borderColor: '#a78bfa', marginHorizontal: 10, marginBottom: 10, alignItems: 'center' }]}>
+              <Text style={[styles.btnYazi, { color: '#a78bfa' }]}>🛠 Geliştirme notları{gelSayi ? ` (${gelSayi})` : ''}</Text>
+            </Pressable>
           </SafeAreaView>
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,4,10,0.7)' }} onPress={() => setYanAcik(false)} />
         </View>
@@ -881,6 +919,35 @@ export default function JarvisEkran() {
             </Pressable>
           </Pressable>
         </KeyboardAvoidingView>
+      </Modal>
+
+      <Modal visible={gelAcik} transparent animationType="fade" onRequestClose={() => setGelAcik(false)}>
+        <Pressable style={styles.perde} onPress={() => setGelAcik(false)}>
+          <Pressable style={styles.popup} onPress={() => {}}>
+            <View style={styles.popupUst}>
+              <Text style={[styles.govde, { flex: 1, fontSize: 16, fontWeight: '800' }]}>🛠 Geliştirme notları</Text>
+              <Pressable onPress={() => setGelAcik(false)} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
+            </View>
+            <Text style={[styles.soluk, { paddingHorizontal: 14, paddingTop: 10 }]}>
+              Jarvis'in fark ettiği kural çakışmaları ve yapamadığı işler. PC'de Claude Code'a “geliştirme notlarına bak” de; çözülenler ✅ olur.
+            </Text>
+            <ScrollView contentContainerStyle={{ padding: 14 }}>
+              {!gelListe.length && <Text style={styles.soluk}>Henüz not yok.</Text>}
+              {gelListe.map(g => (
+                <View key={g.id} style={[styles.satir, { marginBottom: 8, alignItems: 'flex-start', opacity: g.durum === 'cozuldu' ? 0.6 : 1 }]}>
+                  <Text>{g.durum === 'cozuldu' ? '✅' : g.tur === 'cakisma' ? '⚠️' : '🧩'}</Text>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.govde}>{g.metin}</Text>
+                    {!!g.komut && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>“{g.komut.replace(/\[[^\]]*\]\s*/g, '').slice(0, 160)}”</Text>}
+                    {!!g.cozum && <Text style={{ fontSize: 12, marginTop: 3, color: '#34d399' }}>Çözüm: {g.cozum}</Text>}
+                    <Text style={[styles.mono, { fontSize: 10.5, color: J.soluk, marginTop: 2 }]}>{kisaTarih(g.created_at)}</Text>
+                  </View>
+                  <Pressable onPress={() => gelSil(g.id)} hitSlop={8}><Text>🗑</Text></Pressable>
+                </View>
+              ))}
+            </ScrollView>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       <AcikIslerModal acik={acikIsAcik} kapat={() => setAcikIsAcik(false)} musteriAc={musteriAc} sayiDegisti={setAcikIsSayi} />
@@ -1627,10 +1694,13 @@ function AcikIslerModal({ acik, kapat, musteriAc, sayiDegisti }: {
 
 // ── 🏠 Jarvis rapor ekranı (yeni sohbet açılışı) ── tek RPC jarvis_ozet(), 0 token
 // 💡 Satış fırsatları (satis_tara() saatlik; K1/K2 fiyat düştü + emsal, K8 yayından kalktı)
-// Web karşılığı: ilan-web/app/panel/jarvis/page.tsx SatisFirsatlari. Taslak düzenlenebilir; WhatsApp'ta aç = gönderildi.
-function SatisFirsatlari({ musteriAc, ilanAc }: { musteriAc: (id: string) => void; ilanAc: (id: string) => void }) {
+// Web karşılığı: ilan-web/app/panel/jarvis/page.tsx SatisFirsatlari. Taslak gizli ("✍️ Mesaj hazırla"); WhatsApp'ta aç = gönderildi.
+// "Jarvis'e yaz": sonucu (aradım, meşgul…) Jarvis'e iletir → not/görev kartları; öneri listeden kalkar (durum 'jarvis').
+function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string) => void; ilanAc: (id: string) => void; komut: (t: string) => void }) {
   const [liste, setListe] = useState<any[]>([]);
   const [metin, setMetin] = useState<Record<string, string>>({});
+  const [taslakAcik, setTaslakAcik] = useState<Record<string, boolean>>({});
+  const [jv, setJv] = useState<Record<string, string>>({});
   const yukle = useCallback(async () => {
     const { data } = await supabase.from('satis_onerileri')
       .select('id, kural, baslik, gerekce, taslak, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
@@ -1639,7 +1709,15 @@ function SatisFirsatlari({ musteriAc, ilanAc }: { musteriAc: (id: string) => voi
     setListe(data ?? []);
   }, []);
   useFocusEffect(useCallback(() => { yukle(); }, [yukle]));
-  const karar = async (id: string, durum: 'gonderildi' | 'atlandi') => {
+  const jarvisYaz = async (o: any) => {
+    const y = (jv[o.id] ?? '').trim();
+    if (!y) return;
+    const ad = [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ');
+    const no = o.ilanlar?.portfoy_no ? ` #${o.ilanlar.portfoy_no}` : '';
+    await karar(o.id, 'jarvis');
+    komut(`[satış önerisi${no}: ${o.baslik}] [müşteri: ${o.musteri_id} ${ad}] ${y}`);
+  };
+  const karar = async (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
     setListe(l => l.filter(x => x.id !== id));
     await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
   };
@@ -1668,6 +1746,7 @@ function SatisFirsatlari({ musteriAc, ilanAc }: { musteriAc: (id: string) => voi
                 {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{o.gerekce}</Text>}
               </View>
             </View>
+            {taslakAcik[o.id] && <>
             <TextInput value={t} onChangeText={v => setMetin(m => ({ ...m, [o.id]: v }))} multiline
               style={{ color: J.yazi, fontSize: 14, lineHeight: 20, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(3,10,20,0.8)', minHeight: 80, textAlignVertical: 'top' }} />
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -1684,6 +1763,23 @@ function SatisFirsatlari({ musteriAc, ilanAc }: { musteriAc: (id: string) => voi
               <Pressable onPress={() => { Clipboard.setStringAsync(t); }} style={styles.satisBtn}>
                 <Text style={styles.satisBtnYazi}>Kopyala</Text>
               </Pressable>
+            </View>
+            </>}
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              <TextInput value={jv[o.id] ?? ''} onChangeText={v => setJv(m => ({ ...m, [o.id]: v }))}
+                placeholder="Jarvis'e yaz: aradım, 1 saat sonra görüşelim dedi…" placeholderTextColor="#4d6a80"
+                onSubmitEditing={() => jarvisYaz(o)} returnKeyType="send"
+                style={{ flex: 1, color: J.yazi, fontSize: 14, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(3,10,20,0.8)' }} />
+              <Pressable onPress={() => jarvisYaz(o)} disabled={!(jv[o.id] ?? '').trim()} style={[styles.satisBtn, { opacity: (jv[o.id] ?? '').trim() ? 1 : 0.5 }]}>
+                <Text style={styles.satisBtnYazi}>➤</Text>
+              </Pressable>
+            </View>
+            <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+              {!taslakAcik[o.id] && (
+                <Pressable onPress={() => setTaslakAcik(m => ({ ...m, [o.id]: true }))} style={styles.satisBtn}>
+                  <Text style={styles.satisBtnYazi}>✍️ Mesaj hazırla</Text>
+                </Pressable>
+              )}
               <Pressable onPress={() => karar(o.id, 'atlandi')} style={[styles.satisBtn, { marginLeft: 'auto' }]}>
                 <Text style={styles.satisBtnYazi}>Atla</Text>
               </Pressable>
@@ -1743,7 +1839,7 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut }: {
         <Text style={[styles.rkLink, { fontSize: 12 }]} onPress={yukle}>↻</Text>
       </View>
 
-      <SatisFirsatlari musteriAc={musteriAc} ilanAc={ilanAc} />
+      <SatisFirsatlari musteriAc={musteriAc} ilanAc={ilanAc} komut={komut} />
 
       <View style={styles.rk}>
         <Bas ikon="📋" baslik="AÇIK İŞLER" sayi={ai.toplam ?? 0} />
