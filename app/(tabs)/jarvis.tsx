@@ -12,6 +12,8 @@ import * as SecureStore from 'expo-secure-store';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import R2Image from '../../components/R2Image';
+import IlanHaritaModal, { eksikIlanlar, HARITA_ALAN, type HaritaIlan } from '../../components/IlanHaritaModal';
+type HaritaAc = { baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean };
 import { yerelBildirimleriYenile } from '../../lib/yerelBildirim';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 
@@ -145,6 +147,10 @@ export default function JarvisEkran() {
   const [ilanlar, setIlanlar] = useState<Record<string, IlanMini>>({});
   const [ilanNo, setIlanNo] = useState<Record<string, string>>({}); // portföy no → ilan id
   const [ilanPopup, setIlanPopup] = useState<{ id: string; veri: any | null } | null>(null);
+  // 🗺 İlan haritası (Jarvis cevabı / Eksik Veri). Düzelt/ilan açınca gizlenir, ekrana dönünce yeniden açılır ve yeniden okur.
+  const [harita, setHarita] = useState<HaritaAc | null>(null);
+  const [haritaGizli, setHaritaGizli] = useState(false);
+  useFocusEffect(useCallback(() => { setHaritaGizli(false); }, []));
   const [metin, setMetin] = useState('');
   const [gonderiyor, setGonderiyor] = useState(false);
   const [kodAcik, setKodAcik] = useState(false);   // 🛠 Kod modu (sadece kayıtlı telefon)
@@ -282,9 +288,12 @@ export default function JarvisEkran() {
       </Pressable>
     );
   }
-  function cevapGoster(t: string, hata: boolean) {
+  function cevapGoster(t0: string, hata: boolean) {
     const parca: ReactNode[] = [];
     const ids: string[] = [];
+    // Sadece [ilan:X] dizisinden oluşan satırlar yazıda gösterilmez (ilanlar alttaki fotolu şeritte/haritada)
+    const t = t0.split('\n').filter(l => !(/\[ilan:/.test(l) && !l.replace(ILAN_RE, '').replace(/[\s,;.·\-–]/g, ''))).join('\n').replace(/\n{3,}/g, '\n\n');
+    for (const m of t0.matchAll(ILAN_RE)) { const id = ilanNo[m[1]]; if (id && !ids.includes(id)) ids.push(id); }
     let son = 0;
     for (const m of t.matchAll(ILAN_RE)) {
       const bas = m.index ?? 0;
@@ -300,6 +309,13 @@ export default function JarvisEkran() {
     return (
       <>
         <Text style={[styles.govde, hata && { color: '#f87171' }]}>{parca}</Text>
+        {ids.length >= 2 && (
+          <Text style={[styles.rkLink, { marginTop: 8, fontSize: 13 }]} onPress={() => {
+            const liste = [...ids];
+            setHaritaGizli(false);
+            setHarita({ baslik: `🗺 ${liste.length} ilan`, yukle: async () => ((await supabase.from('ilanlar').select(HARITA_ALAN).in('id', liste)).data ?? []) as HaritaIlan[] });
+          }}>🗺 Haritada göster ({ids.length})</Text>
+        )}
         {ids.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingTop: 10 }}>
             {ids.map(id => {
@@ -794,7 +810,8 @@ export default function JarvisEkran() {
             onContentSizeChange={() => { if (secili) scrollRef.current?.scrollToEnd({ animated: false }); }}>
             {!!secili && yuklendi && !komutlar.length && <Text style={styles.soluk}>Bu sohbette mesaj yok.</Text>}
             {!secili && !gonderiyor && (
-              <JarvisRapor musteriAc={musteriAc} ilanAc={ilanAc} acikIsAc={() => setAcikIsAcik(true)} komut={komutGonder} />
+              <JarvisRapor musteriAc={musteriAc} ilanAc={ilanAc} acikIsAc={() => setAcikIsAcik(true)} komut={komutGonder}
+                haritaAc={h => { setHaritaGizli(false); setHarita(h); }} />
             )}
 
             {komutlar.map(k => {
@@ -1043,7 +1060,12 @@ export default function JarvisEkran() {
       <AcikIslerModal acik={acikIsAcik} kapat={() => setAcikIsAcik(false)} musteriAc={musteriAc} sayiDegisti={setAcikIsSayi} />
       <KodModu acik={kodAcik} kapat={() => setKodAcik(false)} />
 
-      <IlanOzetModal acik={ilanPopup} kapat={() => setIlanPopup(null)}
+      <IlanHaritaModal visible={!!harita && !haritaGizli} baslik={harita?.baslik ?? ''} yukle={harita?.yukle ?? (async () => [])} canli={harita?.canli}
+        onClose={() => setHarita(null)}
+        onIlanAc={id => { setHaritaGizli(true); setTimeout(() => ilanAc(id), 350); }}
+        onDuzelt={id => { setHaritaGizli(true); router.push(`/ilan/duzenle/${id}` as any); }} />
+
+      <IlanOzetModal acik={ilanPopup} kapat={() => { setIlanPopup(null); if (harita) setTimeout(() => setHaritaGizli(false), 350); }}
         detay={id => { setIlanPopup(null); router.push(`/ilan/${id}` as any); }} />
 
       <Modal visible={!!popup} transparent animationType="fade" onRequestClose={() => setPopup(null)}>
@@ -1882,8 +1904,8 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
 }
 
 // Web karşılığı: ilan-web/app/panel/jarvis/page.tsx JarvisRapor
-function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut }: {
-  musteriAc: (id: string) => void; ilanAc: (id: string) => void; acikIsAc: () => void; komut: (t: string) => void;
+function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut, haritaAc }: {
+  musteriAc: (id: string) => void; ilanAc: (id: string) => void; acikIsAc: () => void; komut: (t: string) => void; haritaAc: (h: HaritaAc) => void;
 }) {
   const [o, setO] = useState<any | null>(null);
   const [hata, setHata] = useState(false);
@@ -2023,13 +2045,13 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut }: {
           {ev.deniz_kara > 0 && (
             <View style={styles.rkSatir}>
               <Text style={[styles.govde, { flex: 1, fontSize: 13 }]}>{ev.deniz_kara} aktif ilanda deniz/kara tarafı işaretli değil</Text>
-              <Text style={styles.rkLink} onPress={() => komut('Deniz tarafı ya da kara tarafı işaretli olmayan aktif ilanları listele')}>Listele →</Text>
+              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Deniz/kara tarafı işaretli değil', yukle: () => eksikIlanlar('deniz_kara'), canli: true })}>Haritada gör →</Text>
             </View>
           )}
           {ev.oda > 0 && (
             <View style={styles.rkSatir}>
               <Text style={[styles.govde, { flex: 1, fontSize: 13 }]}>{ev.oda} konut ilanında oda sayısı boş</Text>
-              <Text style={styles.rkLink} onPress={() => komut('Oda sayısı boş olan aktif konut ilanlarını listele')}>Listele →</Text>
+              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Oda sayısı boş', yukle: () => eksikIlanlar('oda'), canli: true })}>Haritada gör →</Text>
             </View>
           )}
         </View>
