@@ -12,8 +12,8 @@ import * as SecureStore from 'expo-secure-store';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import R2Image from '../../components/R2Image';
-import IlanHaritaModal, { eksikIlanlar, HARITA_ALAN, type HaritaIlan } from '../../components/IlanHaritaModal';
-type HaritaAc = { baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean };
+import IlanHaritaModal, { eksikIlanlar, HARITA_ALAN, type HaritaIlan, type EksikTur } from '../../components/IlanHaritaModal';
+type HaritaAc = { baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean; eksik?: EksikTur };
 import { yerelBildirimleriYenile } from '../../lib/yerelBildirim';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 
@@ -1060,7 +1060,7 @@ export default function JarvisEkran() {
       <AcikIslerModal acik={acikIsAcik} kapat={() => setAcikIsAcik(false)} musteriAc={musteriAc} sayiDegisti={setAcikIsSayi} />
       <KodModu acik={kodAcik} kapat={() => setKodAcik(false)} />
 
-      <IlanHaritaModal visible={!!harita && !haritaGizli} baslik={harita?.baslik ?? ''} yukle={harita?.yukle ?? (async () => [])} canli={harita?.canli}
+      <IlanHaritaModal visible={!!harita && !haritaGizli} baslik={harita?.baslik ?? ''} yukle={harita?.yukle ?? (async () => [])} canli={harita?.canli} eksik={harita?.eksik}
         onClose={() => setHarita(null)}
         onIlanAc={id => { setHaritaGizli(true); setTimeout(() => ilanAc(id), 350); }}
         onDuzelt={id => { setHaritaGizli(true); router.push(`/ilan/duzenle/${id}` as any); }} />
@@ -2045,13 +2045,13 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut, haritaAc }: {
           {ev.deniz_kara > 0 && (
             <View style={styles.rkSatir}>
               <Text style={[styles.govde, { flex: 1, fontSize: 13 }]}>{ev.deniz_kara} aktif ilanda deniz/kara tarafı işaretli değil</Text>
-              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Deniz/kara tarafı işaretli değil', yukle: () => eksikIlanlar('deniz_kara'), canli: true })}>Haritada gör →</Text>
+              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Deniz/kara tarafı işaretli değil', yukle: () => eksikIlanlar('deniz_kara'), canli: true, eksik: 'deniz_kara' })}>Haritada gör →</Text>
             </View>
           )}
           {ev.oda > 0 && (
             <View style={styles.rkSatir}>
               <Text style={[styles.govde, { flex: 1, fontSize: 13 }]}>{ev.oda} konut ilanında oda sayısı boş</Text>
-              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Oda sayısı boş', yukle: () => eksikIlanlar('oda'), canli: true })}>Haritada gör →</Text>
+              <Text style={styles.rkLink} onPress={() => haritaAc({ baslik: '⚠️ Oda sayısı boş', yukle: () => eksikIlanlar('oda'), canli: true, eksik: 'oda' })}>Haritada gör →</Text>
             </View>
           )}
         </View>

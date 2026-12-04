@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, Modal, FlatList, ActivityIndicator, StyleSheet } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, Modal, FlatList, ActivityIndicator, StyleSheet, Alert, TextInput } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView } from '../lib/webview';
 import { supabase } from '../lib/supabase';
@@ -8,15 +8,18 @@ import R2Image from './R2Image';
 
 // Genel ilan haritası: verilen ilanları pin + liste olarak gösterir (Jarvis cevabı, Eksik Veri).
 // visible her true olduğunda yeniden yükler → düzeltip dönünce düzelen ilan listeden düşer.
+// eksik='deniz_kara'|'oda': satırda hızlı düzeltme butonları (foto → ilan, fiyat/başlık yok); işaretlenen satır düşer, 5 sn "Geri al".
 // Web karşılığı: ilan-web/app/panel/_components/IlanHaritaModal.tsx
 export type HaritaIlan = {
   id: string; baslik: string; fiyat: number; tip: string; ilce: string | null; mahalle: string | null;
   fotograflar: string[] | null; portfoy_no: string | null; lat: number | null; lng: number | null; musteri_gizle: boolean | null;
 };
+export type EksikTur = 'deniz_kara' | 'oda';
+const ODALAR = ['1+1', '2+1', '3+1', '4+1', '5+1'];
 export const HARITA_ALAN = 'id, baslik, fiyat, tip, ilce, mahalle, fotograflar, portfoy_no, lat, lng, musteri_gizle';
 
 // Jarvis rapor "Eksik Veri" ile aynı kural (jarvis_ozet.eksik_veri): aktif + müşteriye görünür ilanlar
-export async function eksikIlanlar(tur: 'deniz_kara' | 'oda'): Promise<HaritaIlan[]> {
+export async function eksikIlanlar(tur: EksikTur): Promise<HaritaIlan[]> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return [];
   let q = supabase.from('ilanlar').select(HARITA_ALAN + ', kategori, oda_sayisi, ilan_ozellikler(ozellikler(ad))')
@@ -56,24 +59,33 @@ var map=L.map('map',{zoomControl:false,maxZoom:18}).setView([38.1,27.0],9);
 var osm=L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:18,attribution:'© OSM'});var esri=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:18,attribution:'© Esri'});esri.addTo(map);L.control.layers({'Uydu':esri,'Sokak':osm},null,{position:'topright'}).addTo(map);
 var cluster=L.markerClusterGroup({maxClusterRadius:40,spiderfyOnMaxZoom:true,showCoverageOnHover:false});
 map.addLayer(cluster);
-var ms=${JSON.stringify(markers)};var bs=[];
+var ms=${JSON.stringify(markers)};var bs=[];var pin={};
 ms.forEach(function(m){
-  var icon=L.divIcon({html:'<div class="pm'+(m.tip==='Kiralık'?' k':'')+'">₺'+m.fiyat+'</div>',className:'',iconSize:null,iconAnchor:[28,16]});
+  var icon=L.divIcon({html:'<div class="pm'+(m.tip==='Kiralık'?' k':'')+'">'+m.fiyat+'</div>',className:'',iconSize:null,iconAnchor:[28,16]});
   var mk=L.marker([m.lat,m.lng],{icon:icon});
   mk.on('click',function(){window.ReactNativeWebView.postMessage(JSON.stringify({id:m.id}));});
-  cluster.addLayer(mk);bs.push([m.lat,m.lng]);
+  cluster.addLayer(mk);bs.push([m.lat,m.lng]);pin[m.id]=mk;
 });
+window.goster=function(ids){var g={};ids.forEach(function(i){g[i]=1;});
+  Object.keys(pin).forEach(function(i){var v=cluster.hasLayer(pin[i]);if(g[i]&&!v)cluster.addLayer(pin[i]);if(!g[i]&&v)cluster.removeLayer(pin[i]);});};
 if(bs.length>1){map.fitBounds(bs,{padding:[40,40]});}else if(bs.length){map.setView(bs[0],14);}
 </script></body></html>`;
 }
 
-export default function IlanHaritaModal({ visible, baslik, yukle, canli = false, onClose, onIlanAc, onDuzelt }: {
-  visible: boolean; baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean;
+export default function IlanHaritaModal({ visible, baslik, yukle, canli = false, eksik, onClose, onIlanAc, onDuzelt }: {
+  visible: boolean; baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean; eksik?: EksikTur;
   onClose: () => void; onIlanAc: (id: string) => void; onDuzelt: (id: string) => void;
 }) {
   const [loading, setLoading] = useState(true);
   const [ilanlar, setIlanlar] = useState<HaritaIlan[]>([]);
   const [secili, setSecili] = useState<string | null>(null);
+  const [mesgul, setMesgul] = useState<string | null>(null);
+  const [diger, setDiger] = useState<{ id: string; deger: string } | null>(null);
+  const [geri, setGeri] = useState<{ ilan: HaritaIlan; deger: string; sira: number } | null>(null);
+  const geriSaat = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mapRef = useRef<WebView>(null);
+  const tarafId = useRef<Record<string, string>>({});
+  const [haritaIds, setHaritaIds] = useState<string>(''); // çizilen pin seti (değişmedikçe harita yeniden yüklenmez)
 
   useEffect(() => {
     if (!visible) return;
@@ -84,14 +96,73 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
     })();
     return () => { iptal = true; };
   }, [visible, yukle]);
+  useEffect(() => () => { if (geriSaat.current) clearTimeout(geriSaat.current); }, []);
 
   const markers = useMemo(() => ilanlar
-    .map(i => ({ id: i.id, lat: parseFloat(String(i.lat)), lng: parseFloat(String(i.lng)), fiyat: kisaFiyat(Number(i.fiyat)), tip: i.tip }))
-    .filter(m => isFinite(m.lat) && isFinite(m.lng)), [ilanlar]);
-  const imza = markers.map(m => m.id).join(',');
-  const mapHtml = useMemo(() => markers.length ? buildMap(markers) : '', [imza]); // eslint-disable-line react-hooks/exhaustive-deps
+    .map(i => ({ id: i.id, lat: parseFloat(String(i.lat)), lng: parseFloat(String(i.lng)), fiyat: eksik ? `#${i.portfoy_no ?? ''}` : '₺' + kisaFiyat(Number(i.fiyat)), tip: i.tip }))
+    .filter(m => isFinite(m.lat) && isFinite(m.lng)), [ilanlar, eksik]);
+  useEffect(() => {
+    const ids = markers.map(m => m.id);
+    const cizili = new Set(haritaIds ? haritaIds.split(',') : []);
+    if (ids.length && ids.every(id => cizili.has(id))) { // sadece eksildi/geri geldi → pin gizle/göster
+      mapRef.current?.injectJavaScript(`window.goster&&window.goster(${JSON.stringify(ids)});true;`);
+      return;
+    }
+    setHaritaIds(ids.join(','));
+  }, [markers]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mapHtml = useMemo(() => {
+    const ids = new Set(haritaIds.split(','));
+    const m = markers.filter(x => ids.has(x.id));
+    return m.length ? buildMap(m) : '';
+  }, [haritaIds]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function ozellikId(ad: string) {
+    if (tarafId.current[ad]) return tarafId.current[ad];
+    const { data: { session } } = await supabase.auth.getSession();
+    const { data } = await supabase.from('ozellikler').select('id').eq('ad', ad).eq('user_id', session?.user.id ?? '').maybeSingle();
+    if (data?.id) tarafId.current[ad] = data.id;
+    return data?.id as string | undefined;
+  }
+  // deger: 'Deniz Tarafı' | 'Kara Tarafı' | oda ('3+1')
+  async function kaydet(i: HaritaIlan, deger: string, geriAl = false): Promise<boolean> {
+    if (eksik === 'oda') {
+      const { error } = await supabase.from('ilanlar').update({ oda_sayisi: geriAl ? null : deger }).eq('id', i.id);
+      if (error) { Alert.alert('Kaydedilemedi', error.message); return false; }
+      return true;
+    }
+    const oid = await ozellikId(deger);
+    if (!oid) { Alert.alert('Özellik bulunamadı', deger); return false; }
+    const { error } = geriAl
+      ? await supabase.from('ilan_ozellikler').delete().eq('ilan_id', i.id).eq('ozellik_id', oid)
+      : await supabase.from('ilan_ozellikler').insert({ ilan_id: i.id, ozellik_id: oid });
+    if (error) { Alert.alert('Kaydedilemedi', error.message); return false; }
+    return true;
+  }
+  async function isaretle(i: HaritaIlan, deger: string) {
+    const d = deger.trim();
+    if (!d || mesgul) return;
+    setMesgul(i.id);
+    const ok = await kaydet(i, d);
+    setMesgul(null);
+    if (!ok) return;
+    setDiger(null);
+    const sira = ilanlar.findIndex(x => x.id === i.id);
+    setIlanlar(l => l.filter(x => x.id !== i.id));
+    if (geriSaat.current) clearTimeout(geriSaat.current);
+    setGeri({ ilan: i, deger: d, sira });
+    geriSaat.current = setTimeout(() => setGeri(null), 5000);
+  }
+  async function geriAl() {
+    if (!geri) return;
+    const g = geri;
+    setGeri(null);
+    if (geriSaat.current) clearTimeout(geriSaat.current);
+    if (!(await kaydet(g.ilan, g.deger, true))) return;
+    setIlanlar(l => { const n = [...l]; n.splice(Math.min(g.sira, n.length), 0, g.ilan); return n; });
+  }
 
   const konumsuz = ilanlar.length - markers.length;
+  // Seçili ilan listenin en üstüne alınır.
   const liste = secili ? [...ilanlar.filter(i => i.id === secili), ...ilanlar.filter(i => i.id !== secili)] : ilanlar;
 
   return (
@@ -103,7 +174,7 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
             <Text style={s.baslik}>{baslik}</Text>
             <Text style={s.alt}>
               {loading ? 'Yükleniyor…' : `${ilanlar.length} ilan${konumsuz > 0 ? ` (${konumsuz} konumsuz)` : ''}`}
-              {canli && !loading ? ' · düzelttikçe listeden düşer' : ''}
+              {eksik && !loading ? ' · butona bas, ilan listeden düşer · foto = ilan' : canli && !loading ? ' · düzelttikçe listeden düşer' : ''}
             </Text>
           </View>
         </View>
@@ -113,9 +184,10 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
           <View style={s.center}><Text style={[s.bos, { color: '#34d399' }]}>✓ Hepsi tamam, listede ilan kalmadı.</Text></View>
         ) : (
           <>
-            {markers.length > 0 && (
-              <View style={{ flex: 1.3 }}>
+            {!!mapHtml && (
+              <View style={{ flex: eksik ? 1 : 1.3 }}>
                 <WebView
+                  ref={mapRef}
                   source={{ html: mapHtml }}
                   style={{ flex: 1 }}
                   onMessage={e => { try { const d = JSON.parse(e.nativeEvent.data); if (d.id) setSecili(d.id); } catch {} }}
@@ -127,28 +199,65 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
               </View>
             )}
             <FlatList
-              style={{ flex: 1 }}
+              style={{ flex: eksik ? 1.2 : 1 }}
               data={liste}
               keyExtractor={i => i.id}
-              renderItem={({ item: i }) => (
-                <TouchableOpacity onPress={() => onIlanAc(i.id)} style={[s.satir, i.id === secili && s.satirSecili]}>
-                  {i.fotograflar?.[0]
-                    ? <R2Image source={i.fotograflar[0]} size="sm" style={s.foto} />
-                    : <View style={s.foto} />}
-                  <View style={{ flex: 1, minWidth: 0 }}>
-                    <Text style={s.ilanBaslik} numberOfLines={1}>{i.baslik}</Text>
-                    <Text style={[s.fiyat, i.tip === 'Kiralık' && { color: '#7c8be0' }]}>₺{Number(i.fiyat).toLocaleString('tr-TR')}</Text>
-                    <Text style={s.konum} numberOfLines={1}>
-                      {[i.ilce, i.mahalle].filter(Boolean).join(' / ')}{i.portfoy_no ? ` · #${i.portfoy_no}` : ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}
-                    </Text>
+              keyboardShouldPersistTaps="handled"
+              renderItem={({ item: i }) => {
+                const foto = i.fotograflar?.[0]
+                  ? <R2Image source={i.fotograflar[0]} size="sm" style={s.foto} />
+                  : <View style={[s.foto, { alignItems: 'center', justifyContent: 'center' }]}><Text>🏠</Text></View>;
+                if (eksik) return (
+                  <View style={[s.satir, i.id === secili && s.satirSecili, mesgul === i.id && { opacity: 0.5 }]}>
+                    <TouchableOpacity onPress={() => onIlanAc(i.id)}>{foto}</TouchableOpacity>
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={s.ilanBaslik} numberOfLines={1}>
+                        #{i.portfoy_no} <Text style={s.konum}>· {[i.mahalle, i.ilce].filter(Boolean)[0] ?? ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}</Text>
+                      </Text>
+                      <View style={s.btnSira}>
+                        {eksik === 'deniz_kara' ? <>
+                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'Deniz Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>🌊 Deniz tarafı</Text></TouchableOpacity>
+                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'Kara Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>⛰ Kara tarafı</Text></TouchableOpacity>
+                        </> : diger?.id === i.id ? <>
+                          <TextInput autoFocus value={diger.deger} placeholder="ör. 4+2" placeholderTextColor="#6b7f90" maxLength={10}
+                            onChangeText={t => setDiger({ id: i.id, deger: t })} onSubmitEditing={() => isaretle(i, diger.deger)}
+                            style={s.digerInput} />
+                          <TouchableOpacity disabled={!!mesgul || !diger.deger.trim()} onPress={() => isaretle(i, diger.deger)} style={s.hizliBtn}><Text style={s.hizliYazi}>Kaydet</Text></TouchableOpacity>
+                          <TouchableOpacity onPress={() => setDiger(null)} style={[s.hizliBtn, { backgroundColor: 'transparent' }]}><Text style={s.hizliYazi}>✕</Text></TouchableOpacity>
+                        </> : <>
+                          {ODALAR.map(o => (
+                            <TouchableOpacity key={o} disabled={!!mesgul} onPress={() => isaretle(i, o)} style={s.hizliBtn}><Text style={s.hizliYazi}>{o}</Text></TouchableOpacity>
+                          ))}
+                          <TouchableOpacity disabled={!!mesgul} onPress={() => setDiger({ id: i.id, deger: '' })} style={s.hizliBtn}><Text style={s.hizliYazi}>Diğer…</Text></TouchableOpacity>
+                        </>}
+                      </View>
+                    </View>
                   </View>
-                  <TouchableOpacity onPress={() => onDuzelt(i.id)} hitSlop={8} style={s.duzelt}>
-                    <Text style={s.duzeltYazi}>Düzelt →</Text>
+                );
+                return (
+                  <TouchableOpacity onPress={() => onIlanAc(i.id)} style={[s.satir, i.id === secili && s.satirSecili]}>
+                    {foto}
+                    <View style={{ flex: 1, minWidth: 0 }}>
+                      <Text style={s.ilanBaslik} numberOfLines={1}>{i.baslik}</Text>
+                      <Text style={[s.fiyat, i.tip === 'Kiralık' && { color: '#7c8be0' }]}>₺{Number(i.fiyat).toLocaleString('tr-TR')}</Text>
+                      <Text style={s.konum} numberOfLines={1}>
+                        {[i.ilce, i.mahalle].filter(Boolean).join(' / ')}{i.portfoy_no ? ` · #${i.portfoy_no}` : ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => onDuzelt(i.id)} hitSlop={8} style={s.duzelt}>
+                      <Text style={s.duzeltYazi}>Düzelt →</Text>
+                    </TouchableOpacity>
                   </TouchableOpacity>
-                </TouchableOpacity>
-              )}
+                );
+              }}
             />
           </>
+        )}
+        {geri && (
+          <View style={s.geri}>
+            <Text style={{ color: Colors.onSurface, fontSize: 13, flex: 1 }}>✓ #{geri.ilan.portfoy_no} → {geri.deger}</Text>
+            <TouchableOpacity onPress={geriAl} hitSlop={8}><Text style={{ color: '#fbbf24', fontWeight: '800', fontSize: 13 }}>Geri al</Text></TouchableOpacity>
+          </View>
         )}
       </SafeAreaView>
     </Modal>
@@ -171,4 +280,9 @@ const s = StyleSheet.create({
   konum: { fontSize: 11, color: Colors.onSurfaceVariant },
   duzelt: { paddingVertical: 6, paddingHorizontal: 8 },
   duzeltYazi: { color: '#38bdf8', fontWeight: '700', fontSize: 12 },
+  btnSira: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginTop: 6 },
+  hizliBtn: { paddingVertical: 6, paddingHorizontal: 9, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.4)', backgroundColor: 'rgba(34,211,238,0.08)' },
+  hizliYazi: { color: Colors.onSurface, fontSize: 12, fontWeight: '700' },
+  digerInput: { width: 80, paddingVertical: 5, paddingHorizontal: 8, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.4)', color: Colors.onSurface, fontSize: 12 },
+  geri: { position: 'absolute', left: 16, right: 16, bottom: 28, flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, paddingHorizontal: 14, borderRadius: 10, backgroundColor: '#111c2a', borderWidth: 1, borderColor: 'rgba(52,211,153,0.5)' },
 });
