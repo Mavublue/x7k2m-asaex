@@ -1902,7 +1902,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
         const tel = String(o.musteriler?.telefon ?? '').replace(/\D/g, '').replace(/^0/, '');
         const kapak = o.ilanlar?.fotograflar?.[0];
         const kr = kurallar[kuralKod(o.kural)];
-        const sistem = !o.musteri_id;
+        const sistem = o.kural === 'SYS';
         return (
           <View key={o.id} style={{ paddingTop: 10, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)', gap: 8 }}>
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1915,8 +1915,8 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 <Text style={[styles.mono, { fontSize: 10.5, fontWeight: '700', color: sistem ? '#f87171' : '#fbbf24', marginBottom: 2 }]}>
                   {sistem ? '⚙️' : o.kural === 'K1' || o.kural === 'K2' ? '💡' : '🛡'} {o.kural}{kr ? ` · ${kr.ad.toLocaleUpperCase('tr-TR')}` : ''}
                 </Text>
-                {sistem
-                  ? <Text style={[styles.govde, { fontSize: 14, fontWeight: '700' }]}>{o.baslik}</Text>
+                {!o.musteri_id
+                  ? <Text style={[o.ilan_id ? styles.rkLink : styles.govde, { fontSize: 14, fontWeight: '700' }]} onPress={o.ilan_id ? () => ilanAc(o.ilan_id) : undefined}>{o.baslik}</Text>
                   : <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{o.baslik}</Text>}
                 {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{o.gerekce}</Text>}
                 {neden[o.id] && kr && (
