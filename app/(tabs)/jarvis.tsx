@@ -2094,7 +2094,7 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut, haritaAc }: {
         {(ai.ilk ?? []).map((g: any) => (
           <View key={g.id} style={styles.rkSatir}>
             <Text style={[styles.govde, { flex: 1, fontSize: 13.5 }]} numberOfLines={1}>
-              {g.musteri ? <Text style={{ fontWeight: '700' }}>{g.musteri}: </Text> : null}{g.baslik}
+              {g.musteri ? <Text style={[{ fontWeight: '700' }, g.musteri_id && { color: J.mavi }]} onPress={g.musteri_id ? () => musteriAc(g.musteri_id) : undefined}>{g.musteri}: </Text> : null}{g.baslik}
             </Text>
             <Text style={[styles.soluk, { fontSize: 12 }]}>{saatYaz(g.zaman)}</Text>
           </View>
@@ -2162,6 +2162,14 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut, haritaAc }: {
                   <Text style={styles.ilanBaslik} numberOfLines={2}>{il.baslik}</Text>
                   <Text style={{ color: J.cyan, fontWeight: '700', fontSize: 12 }}>{fiyatYaz(il.fiyat)}</Text>
                   <Text style={[styles.soluk, { fontSize: 11.5 }]}>{il.uyan?.adet ? `${il.uyan.adet} müşteriye uyuyor` : 'Uyan müşteri yok'}</Text>
+                  {(il.uyan?.kimler ?? []).length > 0 && (
+                    <Text style={{ fontSize: 11.5 }} numberOfLines={2}>
+                      {(il.uyan.kimler as any[]).slice(0, 3).map((m: any, i: number) => (
+                        <Text key={m.id}>{i > 0 ? ', ' : ''}<Text style={{ color: J.mavi, fontWeight: '700' }} onPress={() => musteriAc(m.id)}>{m.ad}</Text></Text>
+                      ))}
+                      {il.uyan.adet > 3 ? <Text style={styles.soluk}> +{il.uyan.adet - 3}</Text> : null}
+                    </Text>
+                  )}
                 </View>
               </Pressable>
             ))}
