@@ -99,8 +99,8 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
   useEffect(() => () => { if (geriSaat.current) clearTimeout(geriSaat.current); }, []);
 
   const markers = useMemo(() => ilanlar
-    .map(i => ({ id: i.id, lat: parseFloat(String(i.lat)), lng: parseFloat(String(i.lng)), fiyat: eksik ? `#${i.portfoy_no ?? ''}` : '₺' + kisaFiyat(Number(i.fiyat)), tip: i.tip }))
-    .filter(m => isFinite(m.lat) && isFinite(m.lng)), [ilanlar, eksik]);
+    .map(i => ({ id: i.id, lat: parseFloat(String(i.lat)), lng: parseFloat(String(i.lng)), fiyat: '₺' + kisaFiyat(Number(i.fiyat)), tip: i.tip }))
+    .filter(m => isFinite(m.lat) && isFinite(m.lng)), [ilanlar]);
   useEffect(() => {
     const ids = markers.map(m => m.id);
     const cizili = new Set(haritaIds ? haritaIds.split(',') : []);
@@ -211,8 +211,10 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
                   <View style={[s.satir, i.id === secili && s.satirSecili, mesgul === i.id && { opacity: 0.5 }]}>
                     <TouchableOpacity onPress={() => onIlanAc(i.id)}>{foto}</TouchableOpacity>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.ilanBaslik} numberOfLines={1}>
-                        #{i.portfoy_no} <Text style={s.konum}>· {[i.mahalle, i.ilce].filter(Boolean)[0] ?? ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}</Text>
+                      <Text style={s.ilanBaslik} numberOfLines={1}>{i.baslik}</Text>
+                      <Text numberOfLines={1}>
+                        <Text style={[s.fiyat, i.tip === 'Kiralık' && { color: '#7c8be0' }]}>₺{Number(i.fiyat).toLocaleString('tr-TR')}</Text>
+                        <Text style={s.konum}> · #{i.portfoy_no} · {[i.mahalle, i.ilce].filter(Boolean)[0] ?? ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}</Text>
                       </Text>
                       <View style={s.btnSira}>
                         {eksik === 'deniz_kara' ? <>
