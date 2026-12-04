@@ -59,6 +59,25 @@ const ROZET: Record<KartTur, string> = {
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
   hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu',
 };
+// Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
+function kartBaslik(kart: Kart) {
+  const v = kart.veri ?? {};
+  switch (kart.tur) {
+    case 'not': return '📝 Not ekle';
+    case 'gorev': return '📋 Görev oluştur';
+    case 'gorev_guncelle': return v.islem === 'tamamla' ? '✅ Görevi tamamla' : v.islem === 'sil' ? '🗑 Görevi sil' : '⏰ Görevi ertele';
+    case 'musteri_durum': return '👤 Müşteri durumunu değiştir';
+    case 'ilan_durum': return '🏠 İlan durumunu değiştir';
+    case 'ilan_fiyat': return '💰 İlan fiyatını değiştir';
+    case 'link_uzat': return '🔗 Link süresini uzat';
+    case 'musteri_ekle': return '👤 Yeni müşteri ekle';
+    case 'musteri_istek': return v.islem === 'degistir' ? '🎯 Müşteri isteğini değiştir' : '🎯 Müşteri isteği ekle';
+    case 'hafiza': return v.islem === 'sil' ? '🧠 Hafızadan sil' : '🧠 Hafızaya ekle';
+    case 'gelistirme': return '🛠 Geliştirme notu al';
+    default: return ROZET[kart.tur];
+  }
+}
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -430,6 +449,17 @@ export default function JarvisEkran() {
     }
   }
 
+  // ✅ Hepsini onayla: sırayla tek tek onay (düzenlenmiş metinler dahil). Web: page.tsx hepsiniOnayla
+  const [toplu, setToplu] = useState<string | null>(null);
+  async function hepsiniOnayla(komutId: string, kartlar: Kart[]) {
+    setToplu(komutId);
+    try {
+      for (const k of kartlar) await onayla(k);
+    } finally {
+      setToplu(null);
+    }
+  }
+
   // A grubu: tek dokunuşla kayıt (kurallar DB tetikleyicilerinde: pasif→gizle, fiyat düştü bildirimi, tamamlanma tarihi)
   async function tekDokunus(kart: Kart): Promise<string | null> {
     const v = kart.veri;
@@ -743,7 +773,7 @@ export default function JarvisEkran() {
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 7 }}>
                               <Text style={[styles.govde, { flex: 1, fontSize: 12, fontWeight: '700', color: '#cfe3ee' }]}
                                 onPress={kart.musteri_id ? () => musteriAc(kart.musteri_id!) : undefined}>
-                                {ROZET[kart.tur]}{kart.musteri_id ? ` — ${musteriler[kart.musteri_id] ?? '…'} 👁` : ''}
+                                {kartBaslik(kart)}{kart.musteri_id ? ` — ${musteriler[kart.musteri_id] ?? '…'} 👁` : ''}
                               </Text>
                               <Text style={[styles.mono, styles.kartDurum, { color: renk, borderColor: renk + '77' }]}>
                                 {kart.tur === 'ilan_goster'
@@ -789,6 +819,15 @@ export default function JarvisEkran() {
                           </HudKart>
                         );
                       })}
+                      {(() => {
+                        const tk = (k.jarvis_kartlar ?? []).filter(x => x.durum === 'bekliyor' && TOPLU_KART.includes(x.tur));
+                        return tk.length >= 2 ? (
+                          <Pressable disabled={toplu === k.id} onPress={() => hepsiniOnayla(k.id, tk)}
+                            style={[styles.btn, { backgroundColor: '#34d399', borderColor: '#34d399', marginTop: 10, alignItems: 'center', opacity: toplu === k.id ? 0.6 : 1 }]}>
+                            <Text style={[styles.btnYazi, { color: '#03121a' }]}>{toplu === k.id ? 'Kaydediliyor…' : `✅ Hepsini onayla (${tk.length})`}</Text>
+                          </Pressable>
+                        ) : null;
+                      })()}
                     </View>
                     <Text style={[styles.mono, styles.saat]}>
                       {new Date(k.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
