@@ -299,7 +299,7 @@ export default function DashboardScreen() {
         const mesaj = String(veri.mesaj ?? '').replace(/[#*_`]/g, '').replace(/\[ilan:\s*(\d+)\]/g, 'ilan $1').trim();
         if (veri.tip === 'acik-is' || veri.tip === 'acik-is-ozet') { baslik = veri.tip === 'acik-is' ? '📋 Açık İş' : '🌙 Açık İşler Özeti'; alt = mesaj; }
         else if (b.musteri_id) { baslik = musteriLabel || '?'; alt = mesaj; }
-        else { baslik = veri.tip === 'gorev-saat' ? '⏰ Görev Zamanı' : veri.tip === 'sabah' ? '🌅 Sabah Özeti' : veri.tip === 'oglen' ? '☀️ Öğlen Hatırlatması' : '🌙 Akşam Özeti'; alt = mesaj; }
+        else { baslik = veri.tip === 'nobet' ? '🛡 Nöbetçi' : veri.tip === 'satis' ? '💡 Satış Fırsatı' : veri.tip === 'gorev-saat' ? '⏰ Görev Zamanı' : veri.tip === 'sabah' ? '🌅 Sabah Özeti' : veri.tip === 'oglen' ? '☀️ Öğlen Hatırlatması' : '🌙 Akşam Özeti'; alt = mesaj; }
         hedefId = b.musteri_id ?? '';
         break;
       }
@@ -363,6 +363,11 @@ export default function DashboardScreen() {
     if (b.tip === 'asistan' && String(b.veri?.tip ?? '').startsWith('acik-is')) {
       // Açık iş hatırlatması → Jarvis Açık İşler listesi (butonlar orada)
       router.navigate({ pathname: '/(tabs)/jarvis', params: { acikIsler: String(Date.now()) } } as any);
+      return;
+    }
+    if (b.tip === 'asistan' && ['nobet', 'satis'].includes(String(b.veri?.tip ?? ''))) {
+      // Nöbetçi/satış önerisi → Jarvis ana sayfası (kartlar orada)
+      router.navigate({ pathname: '/(tabs)/jarvis', params: { rapor: String(Date.now()) } } as any);
       return;
     }
     setDetayBildirim(b);

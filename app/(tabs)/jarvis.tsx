@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -121,10 +121,11 @@ function kartBaslik(kart: Kart) {
     case 'hafiza': return v.islem === 'sil' ? '🧠 Hafızadan sil' : '🧠 Hafızaya ekle';
     case 'gelistirme': return '🛠 Geliştirme notu al';
     case 'bildirim_okundu': return '🔔 Bildirimleri okundu yap';
+    case 'kural_kapat': return '⏸ Nöbetçi kuralını kapat';
     default: return ROZET[kart.tur];
   }
 }
-const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu'];
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -172,7 +173,14 @@ export default function JarvisEkran() {
   const [hafizaAcik, setHafizaAcik] = useState(false);
   const [acikIsAcik, setAcikIsAcik] = useState(false);
   const [acikIsSayi, setAcikIsSayi] = useState<number | null>(null);
-  const { acikIsler } = useLocalSearchParams<{ acikIsler?: string }>();
+  const { acikIsler, rapor } = useLocalSearchParams<{ acikIsler?: string; rapor?: string }>();
+  const raporRef = useRef(!!rapor); // ilk açılışta son sohbeti geri yükleme
+  useEffect(() => {  // Nöbetçi/satış bildiriminden gelindiyse rapor (ana sayfa) ekranı
+    if (!rapor) return;
+    raporRef.current = true;
+    router.setParams({ rapor: undefined });
+    setSecili(null);
+  }, [rapor]);
   useEffect(() => {  // bildirimden gelindiyse Açık İşler'i aç
     if (!acikIsler) return;
     router.setParams({ acikIsler: undefined });
@@ -237,7 +245,7 @@ export default function JarvisEkran() {
         sohbetleriYukle(),
         AsyncStorage.getItem(SECILI_KEY).catch(() => null),
       ]);
-      if (kayitli && liste.some(s => s.id === kayitli)) setSecili(kayitli);
+      if (kayitli && liste.some(s => s.id === kayitli) && !raporRef.current) setSecili(kayitli);
       setHazir(true);
     })();
   }, [sohbetleriYukle]);
@@ -566,6 +574,12 @@ export default function JarvisEkran() {
         : await supabase.from('jarvis_hafiza').insert({ metin: String(v.metin).slice(0, 300) });
       return error?.message ?? null;
     }
+    if (kart.tur === 'kural_kapat') {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return 'oturum yok';
+      const { error } = await supabase.from('nobet_kural_ayar').upsert({ user_id: session.user.id, kod: v.kod, aktif: false, updated_at: new Date().toISOString() }, { onConflict: 'user_id,kod' });
+      return error?.message ?? null;
+    }
     if (kart.tur === 'bildirim_okundu') {
       // Müşterinin tüm okunmamış bildirimleri (filtreyle; büyük id listesi kullanma)
       const { data: { session } } = await supabase.auth.getSession();
@@ -576,7 +590,7 @@ export default function JarvisEkran() {
     }
     if (kart.tur === 'gelistirme') {
       const { error } = await supabase.from('jarvis_gelistirme').insert({
-        tur: v.tur === 'cakisma' ? 'cakisma' : 'eksik', metin: String(v.metin).slice(0, 1000), komut: v.komut ? String(v.komut).slice(0, 1000) : null,
+        tur: ['cakisma', 'kural'].includes(v.tur) ? v.tur : 'eksik', metin: String(v.metin).slice(0, 1000), komut: v.komut ? String(v.komut).slice(0, 1000) : null,
       });
       if (!error) gelYukle();
       return error?.message ?? null;
@@ -676,14 +690,17 @@ export default function JarvisEkran() {
         </Text>
       );
     }
+    if (kart.tur === 'kural_kapat') {
+      return <Text style={styles.govde}><Text style={{ fontWeight: '700', color: J.cyan }}>{kart.veri.kod}</Text> kuralı öneri üretmesin. Ana sayfa → Nöbetçi → Kurallar'dan tekrar açılır.</Text>;
+    }
     if (kart.tur === 'bildirim_okundu') {
       return <Text style={styles.govde}><Text style={{ fontWeight: '700', color: '#fbbf24' }}>{kart.veri.adet}</Text> okunmamış bildirimi var. Not/görev eklendiyse okundu yapalım.</Text>;
     }
     if (kart.tur === 'gelistirme') {
       return (
         <View>
-          <Text style={{ color: kart.veri.tur === 'cakisma' ? '#fbbf24' : '#38bdf8', fontWeight: '700', fontSize: 13 }}>
-            {kart.veri.tur === 'cakisma' ? '⚠️ Kural çakışması' : '🧩 Eksik yetenek'}
+          <Text style={{ color: kart.veri.tur === 'eksik' ? '#38bdf8' : '#fbbf24', fontWeight: '700', fontSize: 13 }}>
+            {kart.veri.tur === 'cakisma' ? '⚠️ Kural çakışması' : kart.veri.tur === 'kural' ? '📏 Kural itirazı' : '🧩 Eksik yetenek'}
           </Text>
           <Text style={[styles.govde, { marginTop: 3 }]}>{kart.veri.metin}</Text>
           <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>Onaylarsan Geliştirme Defteri'ne yazılır; PC'de Claude Code'a "geliştirme notlarına bak" de.</Text>
@@ -1060,7 +1077,7 @@ export default function JarvisEkran() {
               {!gelListe.length && <Text style={styles.soluk}>Henüz not yok.</Text>}
               {gelListe.map(g => (
                 <View key={g.id} style={[styles.satir, { marginBottom: 8, alignItems: 'flex-start', opacity: g.durum === 'cozuldu' ? 0.6 : 1 }]}>
-                  <Text>{g.durum === 'cozuldu' ? '✅' : g.tur === 'cakisma' ? '⚠️' : '🧩'}</Text>
+                  <Text>{g.durum === 'cozuldu' ? '✅' : g.tur === 'cakisma' ? '⚠️' : g.tur === 'kural' ? '📏' : '🧩'}</Text>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.govde}>{g.metin}</Text>
                     {!!g.komut && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>“{g.komut.replace(/\[[^\]]*\]\s*/g, '').slice(0, 160)}”</Text>}
@@ -1823,20 +1840,29 @@ function AcikIslerModal({ acik, kapat, musteriAc, sayiDegisti }: {
 
 
 // ── 🏠 Jarvis rapor ekranı (yeni sohbet açılışı) ── tek RPC jarvis_ozet(), 0 token
-// 💡 Satış fırsatları (satis_tara() saatlik; K1/K2 fiyat düştü + emsal, K8 yayından kalktı)
+// 🛡 Nöbetçi + 💡 Satış fırsatları (satis_tara K1/K2 + nobet_tara K3/K5/K7/K13/SYS, saatlik, 0 token)
 // Web karşılığı: ilan-web/app/panel/jarvis/page.tsx SatisFirsatlari. Taslak gizli ("✍️ Mesaj hazırla"); WhatsApp'ta aç = gönderildi.
-// "Jarvis'e yaz": sonucu (aradım, meşgul…) Jarvis'e iletir → not/görev kartları; öneri listeden kalkar (durum 'jarvis').
+// "Jarvis'e yaz": sonucu ya da itirazı kural açıklamasıyla Jarvis'e iletir (öneri listeden kalkar). "ℹ️ Neden?" kuralı açıklar.
+type NobetKural = { kod: string; ad: string; aciklama: string; aktif: boolean; oneri30: number; atlandi30: number };
+const kuralKod = (k: string) => (k === 'K2' ? 'K1' : k);
 function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string) => void; ilanAc: (id: string) => void; komut: (t: string) => void }) {
   const [liste, setListe] = useState<any[]>([]);
+  const [kurallar, setKurallar] = useState<Record<string, NobetKural>>({});
   const [metin, setMetin] = useState<Record<string, string>>({});
   const [taslakAcik, setTaslakAcik] = useState<Record<string, boolean>>({});
+  const [neden, setNeden] = useState<Record<string, boolean>>({});
   const [jv, setJv] = useState<Record<string, string>>({});
+  const [kuralAcik, setKuralAcik] = useState(false);
   const yukle = useCallback(async () => {
-    const { data } = await supabase.from('satis_onerileri')
-      .select('id, kural, baslik, gerekce, taslak, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
-      .eq('durum', 'bekliyor').gte('created_at', new Date(Date.now() - 14 * 86400000).toISOString())
-      .order('created_at', { ascending: false }).limit(10);
+    const [{ data }, { data: k }] = await Promise.all([
+      supabase.from('satis_onerileri')
+        .select('id, kural, baslik, gerekce, taslak, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
+        .eq('durum', 'bekliyor').gte('created_at', new Date(Date.now() - 14 * 86400000).toISOString())
+        .order('created_at', { ascending: false }).limit(20),
+      supabase.rpc('nobet_kural_istatistik'),
+    ]);
     setListe(data ?? []);
+    setKurallar(Object.fromEntries(((k ?? []) as NobetKural[]).map(x => [x.kod, x])));
   }, []);
   useFocusEffect(useCallback(() => { yukle(); }, [yukle]));
   const jarvisYaz = async (o: any) => {
@@ -1844,25 +1870,39 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     if (!y) return;
     const ad = [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ');
     const no = o.ilanlar?.portfoy_no ? ` #${o.ilanlar.portfoy_no}` : '';
+    const kr = kurallar[kuralKod(o.kural)];
     await karar(o.id, 'jarvis');
-    komut(`[satış önerisi${no}: ${o.baslik}] [müşteri: ${o.musteri_id} ${ad}] ${y}`);
+    komut(`[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: ${o.gerekce ?? ''}${no}: ${o.baslik}]`
+      + (o.musteri_id ? ` [müşteri: ${o.musteri_id} ${ad}]` : '') + ` ${y}`);
   };
   const karar = async (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
     setListe(l => l.filter(x => x.id !== id));
     await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
   };
-  if (!liste.length) return null;
+  const pencere = <NobetKurallarModal acik={kuralAcik} kapat={() => { setKuralAcik(false); yukle(); }} />;
+  if (!liste.length) return (
+    <View>
+      <Text style={[styles.soluk, { fontSize: 12.5, textAlign: 'center' }]}>
+        🛡 Nöbetçi: şu an öneri yok · <Text style={styles.rkLink} onPress={() => setKuralAcik(true)}>Kurallar</Text>
+      </Text>
+      {pencere}
+    </View>
+  );
   return (
     <View style={[styles.rk, { borderColor: 'rgba(251,191,36,0.45)' }]}>
+      {pencere}
       <View style={styles.rkBas}>
-        <Text style={{ fontSize: 14 }}>💡</Text>
-        <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>SATIŞ FIRSATLARI</Text>
+        <Text style={{ fontSize: 14 }}>🛡</Text>
+        <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>NÖBETÇİ</Text>
         <Text style={[styles.mono, styles.rkSayi]}>{liste.length}</Text>
+        <Text style={[styles.rkLink, { marginLeft: 'auto', fontSize: 12 }]} onPress={() => setKuralAcik(true)}>Kurallar</Text>
       </View>
       {liste.map(o => {
         const t = metin[o.id] ?? o.taslak;
         const tel = String(o.musteriler?.telefon ?? '').replace(/\D/g, '').replace(/^0/, '');
         const kapak = o.ilanlar?.fotograflar?.[0];
+        const kr = kurallar[kuralKod(o.kural)];
+        const sistem = !o.musteri_id;
         return (
           <View key={o.id} style={{ paddingTop: 10, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)', gap: 8 }}>
             <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -1872,11 +1912,22 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 </Pressable>
               ) : null}
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{o.baslik}</Text>
+                <Text style={[styles.mono, { fontSize: 10.5, fontWeight: '700', color: sistem ? '#f87171' : '#fbbf24', marginBottom: 2 }]}>
+                  {sistem ? '⚙️' : o.kural === 'K1' || o.kural === 'K2' ? '💡' : '🛡'} {o.kural}{kr ? ` · ${kr.ad.toLocaleUpperCase('tr-TR')}` : ''}
+                </Text>
+                {sistem
+                  ? <Text style={[styles.govde, { fontSize: 14, fontWeight: '700' }]}>{o.baslik}</Text>
+                  : <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{o.baslik}</Text>}
                 {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{o.gerekce}</Text>}
+                {neden[o.id] && kr && (
+                  <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
+                    <Text style={[styles.govde, { fontSize: 12 }]}><Text style={{ fontWeight: '700' }}>Kural {kr.kod} — {kr.ad}:</Text> {kr.aciklama}</Text>
+                    <Text style={[styles.soluk, { fontSize: 11.5, marginTop: 3 }]}>Son 30 gün: {kr.oneri30} öneri, {kr.atlandi30} atlandı. Katılmıyorsan aşağıya yaz ("bu kural saçma, şunu yap").</Text>
+                  </View>
+                )}
               </View>
             </View>
-            {taslakAcik[o.id] && <>
+            {taslakAcik[o.id] && !sistem && <>
             <TextInput value={t} onChangeText={v => setMetin(m => ({ ...m, [o.id]: v }))} multiline
               style={{ color: J.yazi, fontSize: 14, lineHeight: 20, padding: 10, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(3,10,20,0.8)', minHeight: 80, textAlignVertical: 'top' }} />
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
@@ -1897,7 +1948,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
             </>}
             <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
               <TextInput value={jv[o.id] ?? ''} onChangeText={v => setJv(m => ({ ...m, [o.id]: v }))}
-                placeholder="Jarvis'e yaz: aradım, 1 saat sonra görüşelim dedi…" placeholderTextColor="#4d6a80"
+                placeholder={sistem ? "Jarvis'e yaz…" : "Jarvis'e yaz: aradım, meşgul… / bu öneri yanlış çünkü…"} placeholderTextColor="#4d6a80"
                 onSubmitEditing={() => jarvisYaz(o)} returnKeyType="send"
                 style={{ flex: 1, color: J.yazi, fontSize: 14, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(3,10,20,0.8)' }} />
               <Pressable onPress={() => jarvisYaz(o)} disabled={!(jv[o.id] ?? '').trim()} style={[styles.satisBtn, { opacity: (jv[o.id] ?? '').trim() ? 1 : 0.5 }]}>
@@ -1905,19 +1956,73 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
               </Pressable>
             </View>
             <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-              {!taslakAcik[o.id] && (
+              {!taslakAcik[o.id] && !sistem && !!o.taslak && (
                 <Pressable onPress={() => setTaslakAcik(m => ({ ...m, [o.id]: true }))} style={styles.satisBtn}>
                   <Text style={styles.satisBtnYazi}>✍️ Mesaj hazırla</Text>
                 </Pressable>
               )}
+              {!!kr && (
+                <Pressable onPress={() => setNeden(m => ({ ...m, [o.id]: !m[o.id] }))} style={styles.satisBtn}>
+                  <Text style={styles.satisBtnYazi}>ℹ️ Neden?</Text>
+                </Pressable>
+              )}
               <Pressable onPress={() => karar(o.id, 'atlandi')} style={[styles.satisBtn, { marginLeft: 'auto' }]}>
-                <Text style={styles.satisBtnYazi}>Atla</Text>
+                <Text style={styles.satisBtnYazi}>{sistem ? 'Tamam' : 'Atla'}</Text>
               </Pressable>
             </View>
           </View>
         );
       })}
     </View>
+  );
+}
+
+// 🛡 Nöbetçi kuralları: aç/kapat + son 30 gün öneri/atlanan. Web karşılığı: page.tsx NobetKurallarPanel
+function NobetKurallarModal({ acik, kapat }: { acik: boolean; kapat: () => void }) {
+  const [l, setL] = useState<NobetKural[] | null>(null);
+  const yukle = useCallback(async () => {
+    const { data } = await supabase.rpc('nobet_kural_istatistik');
+    setL((data ?? []) as NobetKural[]);
+  }, []);
+  useEffect(() => { if (acik) yukle(); }, [acik, yukle]);
+  async function degistir(k: NobetKural) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return;
+    setL(x => x && x.map(y => (y.kod === k.kod ? { ...y, aktif: !k.aktif } : y)));
+    const { error } = await supabase.from('nobet_kural_ayar').upsert({ user_id: session.user.id, kod: k.kod, aktif: !k.aktif, updated_at: new Date().toISOString() }, { onConflict: 'user_id,kod' });
+    if (error) { Alert.alert('Kaydedilemedi', error.message); yukle(); }
+  }
+  return (
+    <Modal visible={acik} transparent animationType="fade" onRequestClose={kapat}>
+      <Pressable style={styles.perde} onPress={kapat}>
+        <Pressable style={styles.popup} onPress={() => {}}>
+          <View style={styles.popupUst}>
+            <Text style={[styles.govde, { flex: 1, fontSize: 16, fontWeight: '800' }]}>🛡 Nöbetçi kuralları</Text>
+            <Pressable onPress={kapat} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
+          </View>
+          <Text style={[styles.soluk, { paddingHorizontal: 14, paddingTop: 10, fontSize: 12 }]}>
+            Her saat başı (08-22) kod tarar, token harcamaz. Saçma bulduğun kuralı kapat ya da öneri kartından Jarvis'e itiraz yaz.
+          </Text>
+          <ScrollView contentContainerStyle={{ padding: 14 }}>
+            {!l && <Text style={styles.soluk}>Yükleniyor…</Text>}
+            {l?.map(k => (
+              <View key={k.kod} style={{ flexDirection: 'row', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: J.cizgi, opacity: k.aktif ? 1 : 0.55 }}>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={[styles.govde, { fontWeight: '700' }]}><Text style={[styles.mono, { color: '#fbbf24' }]}>{k.kod}</Text> {k.ad}</Text>
+                  <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{k.aciklama}</Text>
+                  <Text style={[styles.mono, styles.soluk, { fontSize: 11, marginTop: 3 }]}>
+                    30 gün: {k.oneri30} öneri · {k.atlandi30} atlandı{k.oneri30 >= 3 && k.atlandi30 / k.oneri30 >= 0.7 ? ' · ⚠️ çoğu atlanıyor' : ''}
+                  </Text>
+                </View>
+                <Pressable onPress={() => degistir(k)} style={{ alignSelf: 'center', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 999, backgroundColor: k.aktif ? 'rgba(52,211,153,0.18)' : 'rgba(255,255,255,0.08)' }}>
+                  <Text style={{ fontWeight: '700', fontSize: 12, color: k.aktif ? '#34d399' : '#9fb3c4' }}>{k.aktif ? 'Açık' : 'Kapalı'}</Text>
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
