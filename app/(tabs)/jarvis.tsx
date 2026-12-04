@@ -1856,7 +1856,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const yukle = useCallback(async () => {
     const [{ data }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
-        .select('id, kural, baslik, gerekce, taslak, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
+        .select('id, kural, baslik, gerekce, taslak, veri, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
         .eq('durum', 'bekliyor').gte('created_at', new Date(Date.now() - 14 * 86400000).toISOString())
         .order('created_at', { ascending: false }).limit(20),
       supabase.rpc('nobet_kural_istatistik'),
@@ -1919,6 +1919,16 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                   ? <Text style={[o.ilan_id ? styles.rkLink : styles.govde, { fontSize: 14, fontWeight: '700' }]} onPress={o.ilan_id ? () => ilanAc(o.ilan_id) : undefined}>{o.baslik}</Text>
                   : <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{o.baslik}</Text>}
                 {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{o.gerekce}</Text>}
+                {Array.isArray(o.veri?.musteriler) && o.veri.musteriler.length > 0 && (
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+                    {o.veri.musteriler.map((m: any) => (
+                      <Pressable key={m.id} onPress={() => musteriAc(m.id)} hitSlop={4}
+                        style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(56,189,248,0.35)' }}>
+                        <Text style={[styles.rkLink, { fontSize: 12 }]}>👤 {m.ad}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                )}
                 {neden[o.id] && kr && (
                   <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
                     <Text style={[styles.govde, { fontSize: 12 }]}><Text style={{ fontWeight: '700' }}>Kural {kr.kod} — {kr.ad}:</Text> {kr.aciklama}</Text>
