@@ -1843,6 +1843,19 @@ function AcikIslerModal({ acik, kapat, musteriAc, sayiDegisti }: {
 // 🛡 Nöbetçi + 💡 Satış fırsatları (satis_tara K1/K2 + nobet_tara K3/K5/K7/K13/SYS, saatlik, 0 token)
 // Web karşılığı: ilan-web/app/panel/jarvis/page.tsx SatisFirsatlari. Taslak gizli ("✍️ Mesaj hazırla"); WhatsApp'ta aç = gönderildi.
 // "Jarvis'e yaz": sonucu ya da itirazı kural açıklamasıyla Jarvis'e iletir (öneri listeden kalkar). "ℹ️ Neden?" kuralı açıklar.
+// Metindeki müşteri adlarını tıklanır yapar (renk/stil değişmez). Sayı/harf içindeki eşleşmeler atlanır. Web: page.tsx isimliMetin
+function isimliMetin(t: string, list: { id: string; ad: string }[] | undefined, ac: (id: string) => void): ReactNode {
+  const ads = (list ?? []).filter(m => m?.ad).sort((a, b) => b.ad.length - a.ad.length);
+  if (!ads.length) return t;
+  const re = new RegExp('(' + ads.map(m => m.ad.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|') + ')', 'g');
+  const p = t.split(re);
+  const harf = (c?: string) => !!c && /[0-9A-Za-zÇĞİÖŞÜçğıöşü]/.test(c);
+  return p.map((x, i) => {
+    const m = i % 2 === 1 ? ads.find(y => y.ad === x) : undefined;
+    if (!m || harf(p[i - 1]?.slice(-1)) || harf(p[i + 1]?.[0])) return x;
+    return <Text key={i} onPress={() => ac(m.id)}>{x}</Text>;
+  });
+}
 type NobetKural = { kod: string; ad: string; aciklama: string; aktif: boolean; oneri30: number; atlandi30: number };
 const kuralKod = (k: string) => (k === 'K2' ? 'K1' : k);
 function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string) => void; ilanAc: (id: string) => void; komut: (t: string) => void }) {
@@ -1918,17 +1931,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 {!o.musteri_id
                   ? <Text style={[o.ilan_id ? styles.rkLink : styles.govde, { fontSize: 14, fontWeight: '700' }]} onPress={o.ilan_id ? () => ilanAc(o.ilan_id) : undefined}>{o.baslik}</Text>
                   : <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{o.baslik}</Text>}
-                {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{o.gerekce}</Text>}
-                {Array.isArray(o.veri?.musteriler) && o.veri.musteriler.length > 0 && (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
-                    {o.veri.musteriler.map((m: any) => (
-                      <Pressable key={m.id} onPress={() => musteriAc(m.id)} hitSlop={4}
-                        style={{ paddingVertical: 4, paddingHorizontal: 10, borderRadius: 999, borderWidth: 1, borderColor: 'rgba(56,189,248,0.35)' }}>
-                        <Text style={[styles.rkLink, { fontSize: 12 }]}>👤 {m.ad}</Text>
-                      </Pressable>
-                    ))}
-                  </View>
-                )}
+                {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{isimliMetin(o.gerekce, o.veri?.musteriler, musteriAc)}</Text>}
                 {neden[o.id] && kr && (
                   <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
                     <Text style={[styles.govde, { fontSize: 12 }]}><Text style={{ fontWeight: '700' }}>Kural {kr.kod} — {kr.ad}:</Text> {kr.aciklama}</Text>
@@ -2165,7 +2168,7 @@ function JarvisRapor({ musteriAc, ilanAc, acikIsAc, komut, haritaAc }: {
                   {(il.uyan?.kimler ?? []).length > 0 && (
                     <Text style={{ fontSize: 11.5 }} numberOfLines={2}>
                       {(il.uyan.kimler as any[]).slice(0, 3).map((m: any, i: number) => (
-                        <Text key={m.id}>{i > 0 ? ', ' : ''}<Text style={{ color: J.mavi, fontWeight: '700' }} onPress={() => musteriAc(m.id)}>{m.ad}</Text></Text>
+                        <Text key={m.id}>{i > 0 ? ', ' : ''}<Text onPress={() => musteriAc(m.id)}>{m.ad}</Text></Text>
                       ))}
                       {il.uyan.adet > 3 ? <Text style={styles.soluk}> +{il.uyan.adet - 3}</Text> : null}
                     </Text>
