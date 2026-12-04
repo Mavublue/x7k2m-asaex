@@ -22,6 +22,49 @@ import { Colors, Radius, Spacing } from '../../constants/theme';
 type Sohbet = { id: string; baslik: string; guncelleme_at: string };
 const SECILI_KEY = 'jarvis_secili_sohbet';
 
+// 8188 → "8.2k", 773 → "773"
+function tokenYaz(n: number) {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 100000 ? 0 : 1)}k` : String(n);
+}
+
+// Abonelik kullanımı (5 saatlik + haftalık, Claude Code ile ORTAK). Jarvis her komutta jarvis_limit'e yazar;
+// Jarvis çalışmadıkça güncellenmez → son ölçüm saati. Web karşılığı: page.tsx LimitKutu
+function LimitKutu({ yenile }: { yenile: boolean }) {
+  const [l, setL] = useState<{ pencere: string; kullanim: number; sifirlanma: string | null; olcum_at: string }[]>([]);
+  useEffect(() => {
+    supabase.from('jarvis_limit').select('pencere, kullanim, sifirlanma, olcum_at').then(({ data }) => setL(data ?? []));
+  }, [yenile]);
+  if (!l.length) return null;
+  const tr = (iso: string) => new Date(new Date(iso).getTime() + 3 * 3600000); // Türkiye sabit UTC+3 (Hermes timeZone'a güvenme)
+  const saat = (iso: string) => { const d = tr(iso); return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`; };
+  const GUN = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
+  const sifir = (iso: string | null, haftalik: boolean) => !iso ? '' : haftalik
+    ? GUN[new Date(new Date(iso).getTime() + 3 * 3600000).getUTCDay()] + ' ' + saat(iso) : saat(iso);
+  const olcum = l.reduce((a, x) => (x.olcum_at > a ? x.olcum_at : a), '');
+  return (
+    <View style={{ marginHorizontal: 10, marginTop: 8, gap: 6 }}>
+      {(['five_hour', 'seven_day'] as const).map(p => {
+        const x = l.find(y => y.pencere === p);
+        if (!x) return null;
+        const yuzde = Math.round(Number(x.kullanim) * 100);
+        const renk = yuzde >= 90 ? '#f87171' : yuzde >= 70 ? '#fbbf24' : '#22d3ee';
+        return (
+          <View key={p}>
+            <View style={{ flexDirection: 'row' }}>
+              <Text style={{ flex: 1, fontSize: 10.5, color: '#9fb3c4' }}>{p === 'five_hour' ? '5 saat' : 'Haftalık'} <Text style={{ color: renk, fontWeight: '700' }}>%{yuzde}</Text></Text>
+              <Text style={{ fontSize: 10.5, color: '#9fb3c4' }}>↻ {sifir(x.sifirlanma, p === 'seven_day')}</Text>
+            </View>
+            <View style={{ height: 4, borderRadius: 2, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', marginTop: 3 }}>
+              <View style={{ width: `${Math.min(100, yuzde)}%`, height: '100%', backgroundColor: renk }} />
+            </View>
+          </View>
+        );
+      })}
+      <Text style={{ fontSize: 10, color: '#9fb3c4', opacity: 0.6 }}>son ölçüm {saat(olcum)}</Text>
+    </View>
+  );
+}
+
 function kisaTarih(iso: string) {
   const d = new Date(iso);
   const bugun = new Date();
@@ -45,6 +88,7 @@ type Kart = {
 type Komut = {
   id: string; metin: string; durum: 'bekliyor' | 'isleniyor' | 'hazir' | 'hata';
   cevap: string | null; hata: string | null; sure_ms: number | null; created_at: string;
+  giris_token: number | null; cikis_token: number | null;
   jarvis_kartlar: Kart[];
 };
 type IlanMini = { id: string; portfoy_no: string | null; baslik: string | null; fiyat: number | null; oda_sayisi: string | null; ilce: string | null; mahalle: string | null; fotograflar: string[] | null };
@@ -295,7 +339,7 @@ export default function JarvisEkran() {
   const yukle = useCallback(async () => {
     if (!secili) { setKomutlar([]); setYuklendi(true); return; }
     const { data } = await supabase.from('jarvis_komutlar')
-      .select('id, metin, durum, cevap, hata, sure_ms, created_at, jarvis_kartlar(id, tur, musteri_id, veri, durum, duzenlendi)')
+      .select('id, metin, durum, cevap, hata, sure_ms, giris_token, cikis_token, created_at, jarvis_kartlar(id, tur, musteri_id, veri, durum, duzenlendi)')
       .eq('sohbet_id', secili)
       .order('created_at', { ascending: true }).limit(200);
     setYuklendi(true);
@@ -715,6 +759,11 @@ export default function JarvisEkran() {
               <Text numberOfLines={1} style={{ flex: 1, fontSize: 11.5, color: J.soluk }}>
                 · {secili ? (sohbetler.find(s => s.id === secili)?.baslik ?? 'Jarvis') : 'Yeni sohbet'}
               </Text>
+              {komutlar.some(k => k.giris_token != null) && (
+                <Text style={[styles.mono, { fontSize: 10, color: J.soluk }]}>
+                  ↑{tokenYaz(komutlar.reduce((t, k) => t + (k.giris_token ?? 0), 0))} ↓{tokenYaz(komutlar.reduce((t, k) => t + (k.cikis_token ?? 0), 0))}
+                </Text>
+              )}
             </View>
           </View>
           <Pressable onPress={() => { Keyboard.dismiss(); setAcikIsAcik(true); }} hitSlop={8} style={[styles.ustBtn, { flexDirection: 'row', gap: 3, paddingHorizontal: 8, width: undefined }]}>
@@ -832,6 +881,7 @@ export default function JarvisEkran() {
                     <Text style={[styles.mono, styles.saat]}>
                       {new Date(k.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
                       {k.sure_ms != null ? ` · ⚡ ${(k.sure_ms / 1000).toFixed(1)} sn` : ''}
+                      {k.giris_token != null ? ` · ↑ ${tokenYaz(k.giris_token)} giden · ↓ ${tokenYaz(k.cikis_token ?? 0)} gelen` : ''}
                     </Text>
                   </View>
                 </View>
@@ -895,6 +945,7 @@ export default function JarvisEkran() {
                 );
               })}
             </ScrollView>
+            <LimitKutu yenile={calisiyor || yanAcik} />
             <Pressable onPress={() => { setYanAcik(false); hafizaYukle(); setTimeout(() => setHafizaAcik(true), 350); }}
               style={[styles.btn, { borderColor: J.mavi, margin: 10, alignItems: 'center' }]}>
               <Text style={[styles.btnYazi, { color: J.mavi }]}>🧠 Hafıza</Text>
