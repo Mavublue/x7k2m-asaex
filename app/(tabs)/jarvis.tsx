@@ -151,6 +151,11 @@ export default function JarvisEkran() {
   const [harita, setHarita] = useState<HaritaAc | null>(null);
   const [haritaGizli, setHaritaGizli] = useState(false);
   useFocusEffect(useCallback(() => { setHaritaGizli(false); }, []));
+  // Verilen ilanları haritada aç (eksik veri varsa satırda hızlı düzeltme butonları)
+  function haritaIdler(baslik: string, ids: string[]) {
+    setHaritaGizli(false);
+    setHarita({ baslik, yukle: async () => ((await supabase.from('ilanlar').select(HARITA_ALAN).in('id', ids)).data ?? []) as unknown as HaritaIlan[] });
+  }
   const [metin, setMetin] = useState('');
   const [gonderiyor, setGonderiyor] = useState(false);
   const [kodAcik, setKodAcik] = useState(false);   // 🛠 Kod modu (sadece kayıtlı telefon)
@@ -313,7 +318,7 @@ export default function JarvisEkran() {
           <Text style={[styles.rkLink, { marginTop: 8, fontSize: 13 }]} onPress={() => {
             const liste = [...ids];
             setHaritaGizli(false);
-            setHarita({ baslik: `🗺 ${liste.length} ilan`, yukle: async () => ((await supabase.from('ilanlar').select(HARITA_ALAN).in('id', liste)).data ?? []) as HaritaIlan[] });
+            haritaIdler(`🗺 ${liste.length} ilan`, liste);
           }}>🗺 Haritada göster ({ids.length})</Text>
         )}
         {ids.length > 0 && (
@@ -701,10 +706,11 @@ export default function JarvisEkran() {
           {pay.length > 0 && <Text style={{ color: '#34d399', fontSize: 13 }}>✓ {pay.length} ilan paylaşıldı</Text>}
           {(v.eksik ?? []).length > 0 && (
             <View style={{ marginTop: 6 }}>
-              <Text style={{ color: '#fbbf24', fontWeight: '700', fontSize: 12, marginBottom: 2 }}>⚠️ Eksik / tutarsız veri ({v.eksik_sayi ?? v.eksik.length})</Text>
+              <Text style={{ color: '#fbbf24', fontWeight: '700', fontSize: 12, marginBottom: 2 }}>⚠️ Eksik / tutarsız veri ({v.eksik_sayi ?? v.eksik.length})
+                {'  '}<Text style={{ color: J.mavi }} onPress={() => haritaIdler('⚠️ Eksik veri', (v.eksik as any[]).map(e => e.id))}>Hepsini düzelt →</Text></Text>
               {(v.eksik as any[]).slice(0, 6).map(e => ilanSatir(e.id,
                 <Text style={{ color: '#fbbf24' }}>{(e.sorun ?? []).join(', ')}</Text>,
-                <Pressable onPress={() => router.push(`/ilan/${e.id}` as any)} hitSlop={8}>
+                <Pressable onPress={() => haritaIdler('⚠️ Eksik veri', [e.id])} hitSlop={8}>
                   <Text style={{ color: J.mavi, fontWeight: '700', fontSize: 12 }}>Düzelt →</Text>
                 </Pressable>))}
             </View>

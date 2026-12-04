@@ -13,23 +13,31 @@ import R2Image from './R2Image';
 export type HaritaIlan = {
   id: string; baslik: string; fiyat: number; tip: string; ilce: string | null; mahalle: string | null;
   fotograflar: string[] | null; portfoy_no: string | null; lat: number | null; lng: number | null; musteri_gizle: boolean | null;
+  kategori?: string | null; oda_sayisi?: string | null; ilan_ozellikler?: { ozellikler: { ad: string } | null }[];
 };
 export type EksikTur = 'deniz_kara' | 'oda';
 const ODALAR = ['1+1', '2+1', '3+1', '4+1', '5+1'];
-export const HARITA_ALAN = 'id, baslik, fiyat, tip, ilce, mahalle, fotograflar, portfoy_no, lat, lng, musteri_gizle';
+export const HARITA_ALAN = 'id, baslik, fiyat, tip, ilce, mahalle, fotograflar, portfoy_no, lat, lng, musteri_gizle, kategori, oda_sayisi, ilan_ozellikler(ozellikler(ad))';
+const TARAF = ['Deniz Tarafı', 'Kara Tarafı'];
+const KONUT = /villa|daire|dubleks|tripleks|müstakil/i;
+// Bu ilanda hangi veri eksik? (her haritada satıra hızlı düzeltme butonu çıkar)
+export function ilanEksik(i: HaritaIlan) {
+  return {
+    taraf: !(i.ilan_ozellikler ?? []).some(x => TARAF.includes(x.ozellikler?.ad ?? '')),
+    oda: i.oda_sayisi == null && KONUT.test(i.kategori ?? ''),
+  };
+}
 
 // Jarvis rapor "Eksik Veri" ile aynı kural (jarvis_ozet.eksik_veri): aktif + müşteriye görünür ilanlar
 export async function eksikIlanlar(tur: EksikTur): Promise<HaritaIlan[]> {
   const { data: { session } } = await supabase.auth.getSession();
   if (!session) return [];
-  let q = supabase.from('ilanlar').select(HARITA_ALAN + ', kategori, oda_sayisi, ilan_ozellikler(ozellikler(ad))')
+  let q = supabase.from('ilanlar').select(HARITA_ALAN)
     .eq('user_id', session.user.id).eq('durum', 'Aktif').or('musteri_gizle.is.null,musteri_gizle.eq.false')
     .order('portfoy_no', { ascending: true }).limit(2000);
   if (tur === 'oda') q = q.is('oda_sayisi', null);
   const { data } = await q;
-  return ((data ?? []) as any[]).filter(i => tur === 'oda'
-    ? /villa|daire|dubleks|tripleks|müstakil/i.test(i.kategori ?? '')
-    : !(i.ilan_ozellikler ?? []).some((x: any) => ['Deniz Tarafı', 'Kara Tarafı'].includes(x.ozellikler?.ad)));
+  return ((data ?? []) as unknown as HaritaIlan[]).filter(i => tur === 'oda' ? ilanEksik(i).oda : ilanEksik(i).taraf);
 }
 
 function kisaFiyat(f: number) {
@@ -81,7 +89,7 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
   const [secili, setSecili] = useState<string | null>(null);
   const [mesgul, setMesgul] = useState<string | null>(null);
   const [diger, setDiger] = useState<{ id: string; deger: string } | null>(null);
-  const [geri, setGeri] = useState<{ ilan: HaritaIlan; deger: string; sira: number } | null>(null);
+  const [geri, setGeri] = useState<{ ilan: HaritaIlan; tur: EksikTur; deger: string; sira: number; dustu: boolean } | null>(null);
   const geriSaat = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mapRef = useRef<WebView>(null);
   const tarafId = useRef<Record<string, string>>({});
@@ -123,9 +131,9 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
     if (data?.id) tarafId.current[ad] = data.id;
     return data?.id as string | undefined;
   }
-  // deger: 'Deniz Tarafı' | 'Kara Tarafı' | oda ('3+1')
-  async function kaydet(i: HaritaIlan, deger: string, geriAl = false): Promise<boolean> {
-    if (eksik === 'oda') {
+  // tur 'deniz_kara' → deger 'Deniz Tarafı'|'Kara Tarafı' (ilan_ozellikler); tur 'oda' → deger '3+1' (ilanlar.oda_sayisi)
+  async function kaydet(i: HaritaIlan, tur: EksikTur, deger: string, geriAl = false): Promise<boolean> {
+    if (tur === 'oda') {
       const { error } = await supabase.from('ilanlar').update({ oda_sayisi: geriAl ? null : deger }).eq('id', i.id);
       if (error) { Alert.alert('Kaydedilemedi', error.message); return false; }
       return true;
@@ -138,18 +146,22 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
     if (error) { Alert.alert('Kaydedilemedi', error.message); return false; }
     return true;
   }
-  async function isaretle(i: HaritaIlan, deger: string) {
+  // Eksik Veri modunda ilgili tür işaretlenince satır düşer; diğer haritalarda satır kalır, buton kaybolur
+  async function isaretle(i: HaritaIlan, tur: EksikTur, deger: string) {
     const d = deger.trim();
     if (!d || mesgul) return;
     setMesgul(i.id);
-    const ok = await kaydet(i, d);
+    const ok = await kaydet(i, tur, d);
     setMesgul(null);
     if (!ok) return;
     setDiger(null);
     const sira = ilanlar.findIndex(x => x.id === i.id);
-    setIlanlar(l => l.filter(x => x.id !== i.id));
+    const dustu = eksik === tur;
+    if (dustu) setIlanlar(l => l.filter(x => x.id !== i.id));
+    else setIlanlar(l => l.map(x => x.id !== i.id ? x : tur === 'oda' ? { ...x, oda_sayisi: d }
+      : { ...x, ilan_ozellikler: [...(x.ilan_ozellikler ?? []), { ozellikler: { ad: d } }] }));
     if (geriSaat.current) clearTimeout(geriSaat.current);
-    setGeri({ ilan: i, deger: d, sira });
+    setGeri({ ilan: i, tur, deger: d, sira, dustu });
     geriSaat.current = setTimeout(() => setGeri(null), 5000);
   }
   async function geriAl() {
@@ -157,8 +169,9 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
     const g = geri;
     setGeri(null);
     if (geriSaat.current) clearTimeout(geriSaat.current);
-    if (!(await kaydet(g.ilan, g.deger, true))) return;
-    setIlanlar(l => { const n = [...l]; n.splice(Math.min(g.sira, n.length), 0, g.ilan); return n; });
+    if (!(await kaydet(g.ilan, g.tur, g.deger, true))) return;
+    if (g.dustu) setIlanlar(l => { const n = [...l]; n.splice(Math.min(g.sira, n.length), 0, g.ilan); return n; });
+    else setIlanlar(l => l.map(x => x.id === g.ilan.id ? g.ilan : x));
   }
 
   const konumsuz = ilanlar.length - markers.length;
@@ -174,7 +187,7 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
             <Text style={s.baslik}>{baslik}</Text>
             <Text style={s.alt}>
               {loading ? 'Yükleniyor…' : `${ilanlar.length} ilan${konumsuz > 0 ? ` (${konumsuz} konumsuz)` : ''}`}
-              {eksik && !loading ? ' · butona bas, ilan listeden düşer · foto = ilan' : canli && !loading ? ' · düzelttikçe listeden düşer' : ''}
+              {eksik && !loading ? ' · butona bas, ilan listeden düşer · foto = ilan' : !loading ? ' · eksik veri varsa satırda buton çıkar' : ''}
             </Text>
           </View>
         </View>
@@ -207,49 +220,48 @@ export default function IlanHaritaModal({ visible, baslik, yukle, canli = false,
                 const foto = i.fotograflar?.[0]
                   ? <R2Image source={i.fotograflar[0]} size="sm" style={s.foto} />
                   : <View style={[s.foto, { alignItems: 'center', justifyContent: 'center' }]}><Text>🏠</Text></View>;
-                if (eksik) return (
+                const ek = ilanEksik(i);
+                const taraf = ek.taraf && eksik !== 'oda';
+                const oda = ek.oda && eksik !== 'deniz_kara';
+                return (
                   <View style={[s.satir, i.id === secili && s.satirSecili, mesgul === i.id && { opacity: 0.5 }]}>
                     <TouchableOpacity onPress={() => onIlanAc(i.id)}>{foto}</TouchableOpacity>
                     <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.ilanBaslik} numberOfLines={1}>{i.baslik}</Text>
+                      <Text style={s.ilanBaslik} numberOfLines={1} onPress={() => onIlanAc(i.id)}>{i.baslik}</Text>
                       <Text numberOfLines={1}>
                         <Text style={[s.fiyat, i.tip === 'Kiralık' && { color: '#7c8be0' }]}>₺{Number(i.fiyat).toLocaleString('tr-TR')}</Text>
                         <Text style={s.konum}> · #{i.portfoy_no} · {[i.mahalle, i.ilce].filter(Boolean)[0] ?? ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}</Text>
                       </Text>
-                      <View style={s.btnSira}>
-                        {eksik === 'deniz_kara' ? <>
-                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'Deniz Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>🌊 Deniz tarafı</Text></TouchableOpacity>
-                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'Kara Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>⛰ Kara tarafı</Text></TouchableOpacity>
-                        </> : diger?.id === i.id ? <>
-                          <TextInput autoFocus value={diger.deger} placeholder="ör. 4+2" placeholderTextColor="#6b7f90" maxLength={10}
-                            onChangeText={t => setDiger({ id: i.id, deger: t })} onSubmitEditing={() => isaretle(i, diger.deger)}
-                            style={s.digerInput} />
-                          <TouchableOpacity disabled={!!mesgul || !diger.deger.trim()} onPress={() => isaretle(i, diger.deger)} style={s.hizliBtn}><Text style={s.hizliYazi}>Kaydet</Text></TouchableOpacity>
-                          <TouchableOpacity onPress={() => setDiger(null)} style={[s.hizliBtn, { backgroundColor: 'transparent' }]}><Text style={s.hizliYazi}>✕</Text></TouchableOpacity>
-                        </> : <>
-                          {ODALAR.map(o => (
-                            <TouchableOpacity key={o} disabled={!!mesgul} onPress={() => isaretle(i, o)} style={s.hizliBtn}><Text style={s.hizliYazi}>{o}</Text></TouchableOpacity>
-                          ))}
-                          <TouchableOpacity disabled={!!mesgul} onPress={() => setDiger({ id: i.id, deger: '' })} style={s.hizliBtn}><Text style={s.hizliYazi}>Diğer…</Text></TouchableOpacity>
-                        </>}
-                      </View>
+                      {taraf && (
+                        <View style={s.btnSira}>
+                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'deniz_kara', 'Deniz Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>🌊 Deniz tarafı</Text></TouchableOpacity>
+                          <TouchableOpacity disabled={!!mesgul} onPress={() => isaretle(i, 'deniz_kara', 'Kara Tarafı')} style={s.hizliBtn}><Text style={s.hizliYazi}>⛰ Kara tarafı</Text></TouchableOpacity>
+                        </View>
+                      )}
+                      {oda && (
+                        <View style={[s.btnSira, { alignItems: 'center' }]}>
+                          <Text style={s.konum}>Oda:</Text>
+                          {diger?.id === i.id ? <>
+                            <TextInput autoFocus value={diger.deger} placeholder="ör. 4+2" placeholderTextColor="#6b7f90" maxLength={10}
+                              onChangeText={t => setDiger({ id: i.id, deger: t })} onSubmitEditing={() => isaretle(i, 'oda', diger.deger)}
+                              style={s.digerInput} />
+                            <TouchableOpacity disabled={!!mesgul || !diger.deger.trim()} onPress={() => isaretle(i, 'oda', diger.deger)} style={s.hizliBtn}><Text style={s.hizliYazi}>Kaydet</Text></TouchableOpacity>
+                            <TouchableOpacity onPress={() => setDiger(null)} style={[s.hizliBtn, { backgroundColor: 'transparent' }]}><Text style={s.hizliYazi}>✕</Text></TouchableOpacity>
+                          </> : <>
+                            {ODALAR.map(o => (
+                              <TouchableOpacity key={o} disabled={!!mesgul} onPress={() => isaretle(i, 'oda', o)} style={s.hizliBtn}><Text style={s.hizliYazi}>{o}</Text></TouchableOpacity>
+                            ))}
+                            <TouchableOpacity disabled={!!mesgul} onPress={() => setDiger({ id: i.id, deger: '' })} style={s.hizliBtn}><Text style={s.hizliYazi}>Diğer…</Text></TouchableOpacity>
+                          </>}
+                        </View>
+                      )}
                     </View>
+                    {!eksik && (
+                      <TouchableOpacity onPress={() => onDuzelt(i.id)} hitSlop={8} style={s.duzelt}>
+                        <Text style={s.duzeltYazi}>Düzenle →</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
-                );
-                return (
-                  <TouchableOpacity onPress={() => onIlanAc(i.id)} style={[s.satir, i.id === secili && s.satirSecili]}>
-                    {foto}
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={s.ilanBaslik} numberOfLines={1}>{i.baslik}</Text>
-                      <Text style={[s.fiyat, i.tip === 'Kiralık' && { color: '#7c8be0' }]}>₺{Number(i.fiyat).toLocaleString('tr-TR')}</Text>
-                      <Text style={s.konum} numberOfLines={1}>
-                        {[i.ilce, i.mahalle].filter(Boolean).join(' / ')}{i.portfoy_no ? ` · #${i.portfoy_no}` : ''}{(i.lat == null || i.lng == null) ? ' · 📍yok' : ''}
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={() => onDuzelt(i.id)} hitSlop={8} style={s.duzelt}>
-                      <Text style={s.duzeltYazi}>Düzelt →</Text>
-                    </TouchableOpacity>
-                  </TouchableOpacity>
                 );
               }}
             />
