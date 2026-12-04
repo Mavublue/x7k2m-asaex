@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -120,10 +120,11 @@ function kartBaslik(kart: Kart) {
     case 'musteri_istek': return v.islem === 'degistir' ? '🎯 Müşteri isteğini değiştir' : '🎯 Müşteri isteği ekle';
     case 'hafiza': return v.islem === 'sil' ? '🧠 Hafızadan sil' : '🧠 Hafızaya ekle';
     case 'gelistirme': return '🛠 Geliştirme notu al';
+    case 'bildirim_okundu': return '🔔 Bildirimleri okundu yap';
     default: return ROZET[kart.tur];
   }
 }
-const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme'];
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -565,6 +566,14 @@ export default function JarvisEkran() {
         : await supabase.from('jarvis_hafiza').insert({ metin: String(v.metin).slice(0, 300) });
       return error?.message ?? null;
     }
+    if (kart.tur === 'bildirim_okundu') {
+      // Müşterinin tüm okunmamış bildirimleri (filtreyle; büyük id listesi kullanma)
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session || !kart.musteri_id) return 'oturum yok';
+      const { error } = await supabase.from('bildirimler').update({ okundu_at: new Date().toISOString() })
+        .eq('user_id', session.user.id).eq('musteri_id', kart.musteri_id).is('okundu_at', null).is('silindi_at', null);
+      return error?.message ?? null;
+    }
     if (kart.tur === 'gelistirme') {
       const { error } = await supabase.from('jarvis_gelistirme').insert({
         tur: v.tur === 'cakisma' ? 'cakisma' : 'eksik', metin: String(v.metin).slice(0, 1000), komut: v.komut ? String(v.komut).slice(0, 1000) : null,
@@ -666,6 +675,9 @@ export default function JarvisEkran() {
           {kart.veri.islem === 'sil' ? 'Unut: ' : 'Hatırla: '}<Text style={{ fontWeight: '700' }}>“{kart.veri.metin}”</Text>
         </Text>
       );
+    }
+    if (kart.tur === 'bildirim_okundu') {
+      return <Text style={styles.govde}><Text style={{ fontWeight: '700', color: '#fbbf24' }}>{kart.veri.adet}</Text> okunmamış bildirimi var. Not/görev eklendiyse okundu yapalım.</Text>;
     }
     if (kart.tur === 'gelistirme') {
       return (
