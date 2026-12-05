@@ -1934,8 +1934,9 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const [kuralAcik, setKuralAcik] = useState(false);
   const [ilanNo, setIlanNo] = useState<Record<string, string>>({});
   const [etk, setEtk] = useState<Record<string, string>>({});
-  const [akis, setAkis] = useState<{ id: string; ad: string } | null>(null);
-  const akisAc = (o: any) => setAkis({ id: o.musteri_id, ad: [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ') });
+  const [akis, setAkis] = useState<{ id: string; ad: string; odak: string[] } | null>(null);
+  const akisAc = (o: any) => setAkis({ id: o.musteri_id, ad: [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' '),
+    odak: [...((o.veri?.nolar ?? []) as string[]).map(n => ilanNo[n]).filter(Boolean), o.ilan_id].filter(Boolean) });
   const yukle = useCallback(async () => {
     const [{ data }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
@@ -1987,7 +1988,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   return (
     <View style={[styles.rk, { borderColor: 'rgba(251,191,36,0.45)' }]}>
       {pencere}
-      {akis && <BakisAkisi musteriId={akis.id} ad={akis.ad} etiket={etk[akis.id]} ilanAc={ilanAc}
+      {akis && <BakisAkisi musteriId={akis.id} ad={akis.ad} etiket={etk[akis.id]} odak={akis.odak} ilanAc={ilanAc}
         musteriAc={id => { setAkis(null); setTimeout(() => musteriAc(id), 350); }} kapat={() => setAkis(null)} />}
       <View style={styles.rkBas}>
         <Text style={{ fontSize: 14 }}>🛡</Text>
@@ -2081,10 +2082,12 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   );
 }
 
-// 📊 Bakış akışı: müşterinin son 14 gündeki ilan bakışları, ziyaret ziyaret (30 dk boşluk = yeni ziyaret).
-// Kaynak get_musteri_oturumlari; aynı ilan 2 dk içinde yeniden açılırsa tek bakış. Web karşılığı: ilan-web JarvisSohbet.tsx BakisAkisi
-// İlana basınca bu pencere gizlenir (iOS iki Modal'ı üst üste açmaz), ilan penceresi kapanınca geri gelir (ilanAc donus).
-type AkisSatir = { ilan_id: string; bas: number; son: number };
+// 📊 Bakış akışı: müşterinin son 14 gündeki ilan bakışlarını Jarvis yorumu gibi anlatır (0 token, kod üretir).
+// Kaynak get_musteri_oturumlari. 30 dk boşluk = yeni ziyaret; aynı ilan 2 dk içinde yeniden açılırsa tek bakış (acilis sayılır).
+// Odak = kartta adı geçen ilanlar (veri.nolar + ilan_id); yoksa en çok dönülen 3 ilan. Ham liste "Tüm akışı gör"de.
+// Web: ilan-web JarvisSohbet.tsx · App: EstateFlow components/JarvisSohbet.tsx — iki dosyada aynı mantık.
+type AkisSatir = { ilan_id: string; bas: number; son: number; acilis: number; zi: number };
+type AkisZiyaret = { bas: number; son: number; satir: (AkisSatir & { tekrar: boolean; kac: number })[] };
 function akisSure(ms: number) {
   const sn = Math.round(ms / 1000);
   if (sn < 60) return `${sn} sn`;
@@ -2093,94 +2096,165 @@ function akisSure(ms: number) {
 }
 function akisGrupla(rows: { ilan_id: string | null; baslama_at: string; son_aktif_at: string | null }[]) {
   const sinir = Date.now() - 14 * 86400000;
-  const l: AkisSatir[] = rows.filter(r => r.ilan_id && new Date(r.baslama_at).getTime() > sinir)
+  const l = rows.filter(r => r.ilan_id && new Date(r.baslama_at).getTime() > sinir)
     .map(r => { const bas = new Date(r.baslama_at).getTime(); return { ilan_id: r.ilan_id!, bas, son: Math.max(bas, new Date(r.son_aktif_at ?? r.baslama_at).getTime()) }; })
     .sort((a, b) => a.bas - b.bas);
-  const birles: AkisSatir[] = [];
+  const bakis: AkisSatir[] = [];
   for (const r of l) {
-    const s = birles[birles.length - 1];
-    if (s && s.ilan_id === r.ilan_id && r.bas - s.son < 2 * 60000) s.son = Math.max(s.son, r.son);
-    else birles.push({ ...r });
+    const s = bakis[bakis.length - 1];
+    if (s && s.ilan_id === r.ilan_id && r.bas - s.son < 2 * 60000) { s.son = Math.max(s.son, r.son); s.acilis++; }
+    else bakis.push({ ...r, acilis: 1, zi: 0 });
   }
-  const ziyaretler: { bas: number; son: number; satir: (AkisSatir & { tekrar: boolean; kac: number })[] }[] = [];
+  const ziyaret: AkisZiyaret[] = [];
   const sayac: Record<string, number> = {};
-  for (const r of birles) {
-    let z = ziyaretler[ziyaretler.length - 1];
-    if (!z || r.bas - z.son > 30 * 60000) { z = { bas: r.bas, son: r.son, satir: [] }; ziyaretler.push(z); }
+  for (const r of bakis) {
+    let z = ziyaret[ziyaret.length - 1];
+    if (!z || r.bas - z.son > 30 * 60000) { z = { bas: r.bas, son: r.son, satir: [] }; ziyaret.push(z); }
     z.son = Math.max(z.son, r.son);
+    r.zi = ziyaret.length - 1;
     sayac[r.ilan_id] = (sayac[r.ilan_id] ?? 0) + 1;
     z.satir.push({ ...r, tekrar: z.satir.some(x => x.ilan_id === r.ilan_id), kac: sayac[r.ilan_id] });
   }
-  return ziyaretler.reverse();
+  return { bakis, ziyaret };
 }
-function BakisAkisi({ musteriId, ad, etiket, ilanAc, musteriAc, kapat }: {
-  musteriId: string; ad: string; etiket?: string; ilanAc: (id: string, donus?: () => void) => void; musteriAc: (id: string) => void; kapat: () => void;
+const AKIS_AY = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara'];
+const AKIS_GUN = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
+const akisSaat = (t: number) => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+function akisGunFark(t: number) {
+  const b = new Date(); b.setHours(0, 0, 0, 0);
+  const d = new Date(t); d.setHours(0, 0, 0, 0);
+  return Math.round((b.getTime() - d.getTime()) / 86400000);
+}
+function akisGun(t: number) {
+  const g = akisGunFark(t), d = new Date(t);
+  return g === 0 ? 'bugün' : g === 1 ? 'dün' : `${d.getDate()} ${AKIS_AY[d.getMonth()]} ${AKIS_GUN[d.getDay()]}`;
+}
+// "dün akşam" / "4 Ara Perşembe akşamı"
+function akisGunDonem(t: number) {
+  const h = new Date(t).getHours();
+  const yalin = akisGunFark(t) <= 1;
+  const dn = h < 5 ? (yalin ? 'gece' : 'gecesi') : h < 11 ? (yalin ? 'sabah' : 'sabahı') : h < 17 ? 'öğlen' : h < 21 ? (yalin ? 'akşam' : 'akşamı') : (yalin ? 'gece' : 'gecesi');
+  return `${akisGun(t)} ${dn}`;
+}
+type AkisOdak = { id: string; ust: string; zincir: string; adet: number; toplam: number };
+function akisYorumu(bakis: AkisSatir[], ziyaret: AkisZiyaret[], odakIds: string[]): { ozet: string; odak: AkisOdak[] } | null {
+  if (!bakis.length) return null;
+  const ilanSay = (z: AkisZiyaret) => new Set(z.satir.map(s => s.ilan_id)).size;
+  const zs = (z: AkisZiyaret) => `${akisGunDonem(z.bas)}: ${akisSaat(z.bas)}–${akisSaat(z.son)} arası ${akisSure(z.son - z.bas)}${z.son - z.bas >= 30 * 60000 ? ' aralıksız' : ''}, ${ilanSay(z)} ilana baktı.`;
+  const yog = ziyaret.reduce((a, b) => (ilanSay(b) > ilanSay(a) ? b : a));
+  let ozet = ziyaret.length === 1 ? `Son 14 günde 1 kez geldi, ${zs(ziyaret[0])}` : `Son 14 günde ${ziyaret.length} kez geldi. En yoğunu ${zs(yog)}`;
+  const son = ziyaret[ziyaret.length - 1];
+  if (ziyaret.length > 1 && son !== yog) ozet += ` Son gelişi ${akisGun(son.bas)} ${akisSaat(son.bas)}.`;
+
+  const enUzun = Math.max(...bakis.map(b => b.son - b.bas));
+  let ids = [...new Set(odakIds)].filter(id => bakis.some(b => b.ilan_id === id));
+  if (!ids.length) {
+    const p: Record<string, { n: number; t: number }> = {};
+    for (const b of bakis) { const x = (p[b.ilan_id] ??= { n: 0, t: 0 }); x.n++; x.t += b.son - b.bas; }
+    ids = Object.entries(p).sort((a, b) => b[1].n - a[1].n || b[1].t - a[1].t).slice(0, 3).map(x => x[0]);
+  }
+  const odak = ids.slice(0, 4).map(id => {
+    const idx = bakis.map((b, i) => (b.ilan_id === id ? i : -1)).filter(i => i >= 0);
+    const B = idx.map(i => bakis[i]);
+    const toplam = B.reduce((s, b) => s + b.son - b.bas, 0);
+    let ust = B.length >= 2 ? `${B.length} kez baktı, toplam ${akisSure(toplam)}`
+      : B[0].acilis >= 3 ? `${B[0].acilis} kez açıp kapattı, ${akisSure(toplam)}` : `tek seferde ${akisSure(toplam)}`;
+    if (bakis.length > 1 && B.some(b => b.son - b.bas === enUzun)) ust += ' · en uzun bakışı';
+    const cokGun = new Set(B.map(b => b.zi)).size > 1;
+    const adim = B.slice(0, 4).map((b, j) => {
+      const s = `${akisSaat(b.bas)} · ${akisSure(b.son - b.bas)}${b.acilis >= 3 ? ` (${b.acilis} kez açtı)` : ''}`;
+      if (j === 0) return (cokGun || B.length === 1 ? `${akisGun(b.bas)} ` : '') + s;
+      if (b.zi !== B[j - 1].zi) return `${akisGun(b.bas)} yine geldi, ${s}`;
+      const arada = new Set(bakis.slice(idx[j - 1] + 1, idx[j]).map(x => x.ilan_id)).size;
+      return arada ? `arada ${arada} ilana baktı, geri döndü: ${s}` : s;
+    });
+    return { id, ust, zincir: adim.join(' → ') + (B.length > 4 ? ` … +${B.length - 4} kez daha` : ''), adet: B.length, toplam };
+  });
+  return { ozet, odak };
+}
+function akisSonuc(odak: AkisOdak[], no: (id: string) => string) {
+  const s = [...odak].sort((a, b) => b.adet - a.adet || b.toplam - a.toplam);
+  if (!s.length) return '';
+  const [a, b] = s;
+  let t = a.adet >= 2 ? `En çok #${no(a.id)} ilanına dönüyor (${a.adet} kez).` : `En uzun #${no(a.id)} ilanına baktı (${akisSure(a.toplam)}).`;
+  if (b && b.adet >= 2) t += ` #${no(b.id)} de aklında.`;
+  return t + ' Ara, bu ilanı konuş.';
+}
+// App: ilana basınca bu pencere gizlenir (iOS iki Modal'ı üst üste açmaz), ilan penceresi kapanınca geri gelir (ilanAc donus).
+function BakisAkisi({ musteriId, ad, etiket, odak: odakIds, ilanAc, musteriAc, kapat }: {
+  musteriId: string; ad: string; etiket?: string; odak: string[]; ilanAc: (id: string, donus?: () => void) => void; musteriAc: (id: string) => void; kapat: () => void;
 }) {
-  const [z, setZ] = useState<ReturnType<typeof akisGrupla> | null>(null);
+  const [g, setG] = useState<ReturnType<typeof akisGrupla> | null>(null);
   const [il, setIl] = useState<Record<string, any>>({});
+  const [tum, setTum] = useState(false);
   const [gizli, setGizli] = useState(false);
   useEffect(() => {
     (async () => {
       const { data } = await supabase.rpc('get_musteri_oturumlari', { p_musteri_id: musteriId });
-      const g = akisGrupla((data ?? []) as any[]);
-      const ids = [...new Set(g.flatMap(x => x.satir.map(s => s.ilan_id)))];
+      const x = akisGrupla((data ?? []) as any[]);
+      const ids = [...new Set(x.bakis.map(s => s.ilan_id))];
       if (ids.length) {
         const { data: d } = await supabase.from('ilanlar').select('id, portfoy_no, baslik, fiyat, fotograflar').in('id', ids);
-        setIl(Object.fromEntries((d ?? []).map((x: any) => [x.id, x])));
+        setIl(Object.fromEntries((d ?? []).map((y: any) => [y.id, y])));
       }
-      setZ(g);
+      setG(x);
     })();
   }, [musteriId]);
-  const saat = (t: number) => new Date(t).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
-  const gun = (t: number) => new Date(t).toLocaleDateString('tr-TR', { weekday: 'short', day: 'numeric', month: 'short' });
-  const farkli = z ? new Set(z.flatMap(x => x.satir.map(s => s.ilan_id))).size : 0;
+  const y = g ? akisYorumu(g.bakis, g.ziyaret, odakIds) : null;
+  const no = (id: string) => il[id]?.portfoy_no ?? '?';
+  const kim = `${etiket && etiket !== ad ? `#${etiket} ` : ''}${ad || 'Müşteri'}`;
   const ilanBas = (id: string) => { setGizli(true); setTimeout(() => ilanAc(id, () => setGizli(false)), 350); };
+  const foto = (id: string, w: number, h: number) => il[id]?.fotograflar?.[0]
+    ? <R2Image source={il[id].fotograflar[0]} style={{ width: w, height: h, borderRadius: 6 }} resizeMode="cover" size="sm" />
+    : <View style={{ width: w, height: h, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' }}><Text>🏠</Text></View>;
   return (
     <Modal visible={!gizli} transparent animationType="fade" onRequestClose={kapat}>
       <Pressable style={styles.perde} onPress={kapat}>
         <Pressable style={styles.popup} onPress={() => {}}>
           <View style={styles.popupUst}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={[styles.govde, { fontSize: 16, fontWeight: '800' }]}>📊 <Text style={styles.rkLink} onPress={() => musteriAc(musteriId)}>{etiket && etiket !== ad ? `#${etiket} ` : ''}{ad || 'Müşteri'}</Text> · bakış akışı</Text>
-              {z && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>Son 14 gün · {z.length} ziyaret · {farkli} farklı ilan</Text>}
-            </View>
+            <Text style={[styles.govde, { flex: 1, fontSize: 16, fontWeight: '800' }]}>📊 <Text style={styles.rkLink} onPress={() => musteriAc(musteriId)}>{kim}</Text> ne yapıyor?</Text>
             <Pressable onPress={kapat} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
           </View>
-          <ScrollView contentContainerStyle={{ paddingHorizontal: 14, paddingBottom: 16 }}>
-            {!z && <Text style={[styles.soluk, { paddingTop: 10 }]}>Yükleniyor…</Text>}
-            {z && !z.length && <Text style={[styles.soluk, { paddingTop: 10 }]}>Son 14 günde ilan bakışı yok.</Text>}
-            {z?.map((v, vi) => (
-              <View key={vi} style={{ marginTop: 12 }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#7dd3fc', paddingBottom: 4, borderBottomWidth: 1, borderBottomColor: J.cizgi }}>
-                  {gun(v.bas)} · {saat(v.bas)}–{saat(v.son)} · {akisSure(v.son - v.bas)}{v.son - v.bas >= 30 * 60000 ? ' aralıksız' : ''} · {new Set(v.satir.map(s => s.ilan_id)).size} ilan
-                </Text>
-                {v.satir.map((s, si) => {
-                  const i = il[s.ilan_id];
-                  const ara = si > 0 ? s.bas - v.satir[si - 1].son : 0;
-                  return (
-                    <View key={si}>
-                      {ara >= 5 * 60000 && <Text style={[styles.mono, styles.soluk, { fontSize: 10.5, textAlign: 'center', marginVertical: 4 }]}>— {akisSure(ara)} ara —</Text>}
-                      <Pressable onPress={() => ilanBas(s.ilan_id)}
-                        style={[styles.ilanSatir, s.tekrar && { borderColor: 'rgba(251,191,36,0.45)', backgroundColor: 'rgba(251,191,36,0.06)' }]}>
-                        <Text style={[styles.mono, { fontSize: 12, width: 40, color: '#9fb3c4' }]}>{saat(s.bas)}</Text>
-                        {i?.fotograflar?.[0]
-                          ? <R2Image source={i.fotograflar[0]} style={{ width: 52, height: 38, borderRadius: 6 }} resizeMode="cover" size="sm" />
-                          : <View style={{ width: 52, height: 38, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' }}><Text>🏠</Text></View>}
-                        <View style={{ flex: 1, minWidth: 0 }}>
-                          <Text style={[styles.govde, { fontSize: 13, fontWeight: '700' }]}>#{i?.portfoy_no ?? '?'} <Text style={[styles.soluk, { fontWeight: '400' }]}>{i?.fiyat ? fiyatYaz(i.fiyat) : ''}</Text></Text>
-                          <Text style={[styles.soluk, { fontSize: 11.5 }]} numberOfLines={1}>{i?.baslik ?? ''}</Text>
-                        </View>
-                        <View style={{ alignItems: 'flex-end' }}>
-                          <Text style={[styles.govde, { fontSize: 13, fontWeight: '700' }]}>{akisSure(s.son - s.bas)}</Text>
-                          {s.tekrar ? <Text style={{ fontSize: 11, color: '#fbbf24', fontWeight: '700' }}>↩ tekrar döndü</Text>
-                            : s.kac > 1 ? <Text style={[styles.soluk, { fontSize: 11 }]}>↺ {s.kac}. kez</Text> : null}
-                        </View>
-                      </Pressable>
-                    </View>
-                  );
-                })}
+          <ScrollView contentContainerStyle={{ padding: 14 }}>
+            {!g && <Text style={styles.soluk}>Yükleniyor…</Text>}
+            {g && !y && <Text style={styles.soluk}>Son 14 günde ilan bakışı yok.</Text>}
+            {y && <>
+              <Text style={[styles.govde, { fontSize: 14, lineHeight: 21 }]}>{y.ozet}</Text>
+              <Text style={[styles.govde, { fontWeight: '700', marginTop: 12 }]}>{y.odak.length === 1 ? 'Gözü bu ilanda:' : `Gözü ${y.odak.length} ilanda:`}</Text>
+              {y.odak.map(o => (
+                <Pressable key={o.id} onPress={() => ilanBas(o.id)} style={[styles.ilanSatir, { alignItems: 'flex-start' }]}>
+                  {foto(o.id, 60, 44)}
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={[styles.govde, { fontSize: 13.5 }]}><Text style={{ fontWeight: '700' }}>#{no(o.id)}</Text> · {o.ust}</Text>
+                    <Text style={[styles.soluk, { fontSize: 12, marginTop: 2, lineHeight: 17 }]}>{o.zincir}</Text>
+                  </View>
+                </Pressable>
+              ))}
+              <View style={{ marginTop: 12, padding: 10, borderRadius: 10, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
+                <Text style={[styles.govde, { fontSize: 13.5, lineHeight: 20 }]}>💬 {akisSonuc(y.odak, no)}</Text>
               </View>
-            ))}
+              <Text style={[styles.rkLink, { marginTop: 12, fontSize: 13 }]} onPress={() => setTum(v => !v)}>{tum ? 'Tüm akışı gizle ‹' : 'Tüm akışı gör ›'}</Text>
+              {tum && [...g!.ziyaret].reverse().map((v, vi) => (
+                <View key={vi} style={{ marginTop: 10 }}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#7dd3fc', paddingBottom: 4, borderBottomWidth: 1, borderBottomColor: J.cizgi }}>
+                    {akisGun(v.bas)} · {akisSaat(v.bas)}–{akisSaat(v.son)} · {akisSure(v.son - v.bas)} · {new Set(v.satir.map(s => s.ilan_id)).size} ilan
+                  </Text>
+                  {v.satir.map((s, si) => (
+                    <Pressable key={si} onPress={() => ilanBas(s.ilan_id)}
+                      style={[styles.ilanSatir, s.tekrar && { borderColor: 'rgba(251,191,36,0.45)', backgroundColor: 'rgba(251,191,36,0.06)' }]}>
+                      <Text style={[styles.mono, { fontSize: 12, width: 40, color: '#9fb3c4' }]}>{akisSaat(s.bas)}</Text>
+                      {foto(s.ilan_id, 44, 32)}
+                      <Text style={[styles.govde, { flex: 1, fontSize: 12.5 }]}><Text style={{ fontWeight: '700' }}>#{no(s.ilan_id)}</Text> <Text style={styles.soluk}>{il[s.ilan_id]?.fiyat ? fiyatYaz(il[s.ilan_id].fiyat) : ''}</Text></Text>
+                      <View style={{ alignItems: 'flex-end' }}>
+                        <Text style={[styles.govde, { fontSize: 12 }]}>{akisSure(s.son - s.bas)}</Text>
+                        {s.tekrar ? <Text style={{ fontSize: 10.5, color: '#fbbf24', fontWeight: '700' }}>↩ tekrar</Text>
+                          : s.kac > 1 ? <Text style={[styles.soluk, { fontSize: 10.5 }]}>↺ {s.kac}. kez</Text> : null}
+                      </View>
+                    </Pressable>
+                  ))}
+                </View>
+              ))}
+            </>}
           </ScrollView>
         </Pressable>
       </Pressable>
