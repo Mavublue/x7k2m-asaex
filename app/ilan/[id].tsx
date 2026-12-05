@@ -26,6 +26,7 @@ import R2Image from '../../components/R2Image';
 import YoutubeVideo from '../../components/YoutubeVideo';
 import SatildiAfisModal from '../../components/SatildiAfisModal';
 import KolajModal from '../../components/KolajModal';
+import JarvisSohbet from '../../components/JarvisSohbet';
 import FotoTemizleModal from '../../components/FotoTemizleModal';
 import MaskeCizModal from '../../components/MaskeCizModal';
 import { watermarkYetkili, filigranDurum } from '../../lib/filigran';
@@ -283,6 +284,7 @@ export default function IlanDetayScreen() {
   const [ozellikAdlari, setOzellikAdlari] = useState<string[]>([]);
   const [satildiModal, setSatildiModal] = useState(false);
   const [kolajModal, setKolajModal] = useState(false);
+  const [jarvisAcik, setJarvisAcik] = useState(false);
   const [filigranModal, setFiligranModal] = useState(false);
   const [filigranAktif, setFiligranAktif] = useState(false); // bu ilanda filigran işi sürüyor mu → Düzenle kilidi
   const [onayBekleyen, setOnayBekleyen] = useState(0); // temizlenip onay bekleyen (hazır) foto sayısı → uyarı
@@ -745,6 +747,9 @@ export default function IlanDetayScreen() {
           <Text style={styles.backIcon}>←</Text>
         </TouchableOpacity>
         <Text style={styles.headerTitle} numberOfLines={1}>{ilan.baslik}</Text>
+        <TouchableOpacity style={styles.menuBtn} onPress={() => setJarvisAcik(true)}>
+          <Text style={[styles.menuBtnText, { fontSize: 18 }]}>🤖</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[styles.menuBtn, musteriGorunum && { backgroundColor: Colors.primary, borderRadius: 999 }]}
           onPress={() => setMusteriGorunum(v => !v)}
@@ -1495,6 +1500,13 @@ export default function IlanDetayScreen() {
           onClose={() => setKolajModal(false)}
         />
       )}
+
+      {/* 🤖 Jarvis: bu ilan hakkında sohbet (ortak bileşen, ilan modu) */}
+      <Modal visible={jarvisAcik} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setJarvisAcik(false)}>
+        {jarvisAcik && (
+          <JarvisSohbet ilan={{ id: ilan.id, portfoy_no: ilan.portfoy_no ?? null, baslik: ilan.baslik }} kapat={() => setJarvisAcik(false)} />
+        )}
+      </Modal>
 
       {filigranModal && (
         <FotoTemizleModal
