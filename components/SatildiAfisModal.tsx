@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { WebView } from '../lib/webview';
 import * as FileSystem from 'expo-file-system/legacy';
-import * as MediaLibrary from 'expo-media-library';
+import * as MediaLibrary from 'expo-media-library/legacy';
 import R2Image from './R2Image';
 import { getCachedPhoto } from '../lib/photoCache';
 import { getMahalleGruplar } from '../constants/turkiye';
