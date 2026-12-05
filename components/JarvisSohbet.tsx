@@ -151,6 +151,14 @@ function tarihYaz(iso: string, saatli: boolean) {
 // her ilanın kendi sohbeti hatırlanır (AsyncStorage jarvis_ilan_sohbet_<id>). Web karşılığı: panel/jarvis/JarvisSohbet.tsx
 export type JarvisIlan = { id: string; portfoy_no: string | null; baslik: string };
 const ILAN_ONEK_RE = /^\[ilan:\s*#?(\d+)\]\s*/;
+// 🏠 İlan seç: İlanlarım sekmesine gidip dönülür (jarvisIlan param). Nöbetçi kartından istendiyse seçim o karta gider.
+type SecIlan = { id: string; no: string; baslik: string; foto: string | null };
+let ilanSecHedefKart: string | null = null;
+const ilanSecDinleyici = new Set<(kartId: string, i: SecIlan) => void>();
+function ilanSecAc(kartId: string | null) {
+  ilanSecHedefKart = kartId;
+  router.navigate({ pathname: '/(tabs)/ilanlar', params: { jarvisSec: String(Date.now()) } } as any);
+}
 const ILAN_ONERI = ['Kimler baktı, ne kadar baktı?', 'Kimlere gönderdim?', 'Eksik ya da tutarsız bilgisi var mı?', 'Fiyatı benzerlerine göre nasıl?'];
 
 export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat?: () => void } = {}) {
@@ -191,11 +199,15 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   const [acikIsSayi, setAcikIsSayi] = useState<number | null>(null);
   const { acikIsler, rapor, jarvisIlan } = useLocalSearchParams<{ acikIsler?: string; rapor?: string; jarvisIlan?: string }>();
   // 🏠 İlan seç: İlanlarım (harita, filtreler) seçim modunda açılır; seçilen ilan buraya param ile döner → mesajın başına [ilan:NO]
-  const [secIlan, setSecIlan] = useState<{ id: string; no: string; baslik: string; foto: string | null } | null>(null);
+  const [secIlan, setSecIlan] = useState<SecIlan | null>(null);
   useEffect(() => {
     if (!jarvisIlan || ilanModu) return;
     router.setParams({ jarvisIlan: undefined });
-    try { const v = JSON.parse(jarvisIlan); if (v?.no) setSecIlan(v); } catch {}
+    let v: SecIlan | null = null;
+    try { v = JSON.parse(jarvisIlan); } catch {}
+    const hedef = ilanSecHedefKart; ilanSecHedefKart = null;
+    if (!v?.no) return;
+    if (hedef) ilanSecDinleyici.forEach(f => f(hedef, v!)); else setSecIlan(v);
   }, [jarvisIlan]);
   const raporRef = useRef(!!rapor); // ilk açılışta son sohbeti geri yükleme
   useEffect(() => {  // Nöbetçi/satış bildiriminden gelindiyse rapor (ana sayfa) ekranı
@@ -1081,7 +1093,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
           )}
           <View style={[styles.yaz, odak && { borderColor: 'rgba(34,211,238,0.6)', shadowOpacity: 0.35 }]}>
             {!ilanModu && (
-              <Pressable onPress={() => router.navigate({ pathname: '/(tabs)/ilanlar', params: { jarvisSec: String(Date.now()) } } as any)}
+              <Pressable onPress={() => ilanSecAc(null)}
                 hitSlop={6} style={styles.ilanBtn}>
                 <Text style={{ fontSize: 17 }}>🏠</Text>
               </Pressable>
@@ -2012,6 +2024,12 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const [taslakAcik, setTaslakAcik] = useState<Record<string, boolean>>({});
   const [neden, setNeden] = useState<Record<string, boolean>>({});
   const [jv, setJv] = useState<Record<string, string>>({});
+  const [jvIlan, setJvIlan] = useState<Record<string, SecIlan>>({}); // kart → 🏠 seçilen ilan
+  useEffect(() => {
+    const f = (kartId: string, i: SecIlan) => setJvIlan(m => ({ ...m, [kartId]: i }));
+    ilanSecDinleyici.add(f);
+    return () => { ilanSecDinleyici.delete(f); };
+  }, []);
   const [kuralAcik, setKuralAcik] = useState(false);
   const [ilanNo, setIlanNo] = useState<Record<string, string>>({});
   const [etk, setEtk] = useState<Record<string, string>>({});
@@ -2054,8 +2072,9 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     const ad = [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ');
     const no = o.ilanlar?.portfoy_no ? ` ilan #${o.ilanlar.portfoy_no}` : '';
     const kr = kurallar[kuralKod(o.kural)];
+    const sec = jvIlan[o.id];
     await karar(o.id, 'jarvis');
-    komut(`[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: ${o.gerekce ?? ''}${no}: ${o.baslik}]`
+    komut((sec ? `[ilan:${sec.no}] ` : '') + `[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: ${o.gerekce ?? ''}${no}: ${o.baslik}]`
       + (o.musteri_id ? ` [müşteri: ${o.musteri_id} ${ad}]` : '') + ` ${y}`);
   };
   const karar = async (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
@@ -2118,7 +2137,21 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
               </Pressable>
             </View>
             </>}
+            {jvIlan[o.id] && (
+              <View style={[styles.secIlan, { marginBottom: 6 }]}>
+                {jvIlan[o.id].foto ? <R2Image source={jvIlan[o.id].foto!} style={{ width: 44, height: 32, borderRadius: 6 }} resizeMode="cover" size="sm" /> : <Text>🏠</Text>}
+                <Text numberOfLines={1} style={{ flex: 1, color: J.yazi, fontSize: 13 }}>
+                  <Text style={{ fontWeight: '700' }}>#{jvIlan[o.id].no}</Text> <Text style={{ color: J.soluk }}>{jvIlan[o.id].baslik}</Text>
+                </Text>
+                <Pressable onPress={() => setJvIlan(m => { const n = { ...m }; delete n[o.id]; return n; })} hitSlop={8}><Text style={{ color: J.soluk, fontSize: 16 }}>✕</Text></Pressable>
+              </View>
+            )}
             <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              {!sistem && (
+                <Pressable onPress={() => { setKartAcik(null); ilanSecAc(o.id); }} hitSlop={6} style={[styles.ilanBtn, { marginRight: 0 }]}>
+                  <Text style={{ fontSize: 17 }}>🏠</Text>
+                </Pressable>
+              )}
               <TextInput value={jv[o.id] ?? ''} onChangeText={v => setJv(m => ({ ...m, [o.id]: v }))}
                 placeholder={sistem ? "Jarvis'e yaz…" : "Jarvis'e yaz: aradım, meşgul… / bu öneri yanlış çünkü…"} placeholderTextColor="#4d6a80"
                 onSubmitEditing={() => jarvisYaz(o)} returnKeyType="send"
