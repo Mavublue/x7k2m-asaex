@@ -117,19 +117,43 @@ function sonAktifText(iso: string): { canli: boolean; text: string } {
   const gun = Math.floor(sa / 24);
   return { canli: false, text: `${gun} gün önce` };
 }
-function cihazAdi(ua: string | null): string {
+// Cihaz türü (numaralama bu türe göre). Sunucuda nobet_cihaz_ozet aynı kuralı kullanır (K5 kartı).
+function cihazTur(ua: string | null): string {
   if (!ua) return 'Bilinmeyen cihaz';
-  const isMobile = /Mobile|Android|iPhone|iPad/i.test(ua);
-  let os = 'Cihaz';
-  if (/iPhone/i.test(ua)) os = 'iPhone';
-  else if (/iPad/i.test(ua)) os = 'iPad';
-  else if (/Android/i.test(ua)) {
-    const m = ua.match(/Android[^;)]*;\s*([^)]+?)(?:\s+Build|\))/);
-    os = m ? `Android (${m[1].trim()})` : 'Android';
+  if (/iPhone/i.test(ua)) return 'iPhone';
+  if (/iPad/i.test(ua)) return 'iPad';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Macintosh|Mac OS/i.test(ua)) return 'Mac';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Cihaz';
+}
+// Müşteri başına TEK cihaz numarası: tüm linklerdeki ilk girişe göre sıralanır; aynı türden ≥2 cihaz varsa
+// "Android 1", "Android 2" (liste kartı, tek ilan, Genel, ziyaret geçmişi hepsinde aynı numara). → device_id → " 1" | ""
+function cihazNumaralari(zs: { device_id: string; ilk_giris_at: string; user_agent: string | null }[]): Map<string, string> {
+  const ilk = new Map<string, { t: number; ua: string | null }>();
+  for (const z of zs) {
+    const t = new Date(z.ilk_giris_at).getTime();
+    const e = ilk.get(z.device_id);
+    if (!e) ilk.set(z.device_id, { t, ua: z.user_agent });
+    else { if (t < e.t) e.t = t; if (!e.ua && z.user_agent) e.ua = z.user_agent; }
   }
-  else if (/Windows/i.test(ua)) os = 'Windows';
-  else if (/Macintosh|Mac OS/i.test(ua)) os = 'Mac';
-  else if (/Linux/i.test(ua)) os = 'Linux';
+  const sirali = [...ilk.entries()].sort((a, b) => a[1].t - b[1].t);
+  const toplam: Record<string, number> = {}, sayac: Record<string, number> = {};
+  for (const [, v] of sirali) { const t = cihazTur(v.ua); toplam[t] = (toplam[t] ?? 0) + 1; }
+  const m = new Map<string, string>();
+  for (const [d, v] of sirali) { const t = cihazTur(v.ua); sayac[t] = (sayac[t] ?? 0) + 1; m.set(d, toplam[t] > 1 ? ` ${sayac[t]}` : ''); }
+  return m;
+}
+function cihazAdi(ua: string | null, no?: string): string {
+  if (!ua) return 'Bilinmeyen cihaz' + (no ?? '');
+  const isMobile = /Mobile|Android|iPhone|iPad/i.test(ua);
+  let os = cihazTur(ua) + (no ?? '');
+  if (/Android/i.test(ua) && !/iPhone|iPad/i.test(ua)) {
+    const m = ua.match(/Android[^;)]*;\s*([^)]+?)(?:\s+Build|\))/);
+    const model = m ? m[1].trim() : '';
+    if (model && model !== 'K') os += ` (${model})`; // yeni Android'ler modeli gizler ("K")
+  }
   let br = '';
   if (/Edg\//i.test(ua)) br = 'Edge';
   else if (/Chrome\//i.test(ua) && !/Edg/i.test(ua)) br = 'Chrome';
@@ -2640,6 +2664,7 @@ function PaylasimBox({
   onPaylasimSil: (gecmisId: string) => void;
   onPaketSil: (paketToken: string) => void;
 }) {
+  const cNo = cihazNumaralari(ziyaretler);
   return (
     <View style={paylasimStyles.box}>
       <TouchableOpacity onPress={() => setAcik(!acik)} style={paylasimStyles.header}>
@@ -2756,7 +2781,7 @@ function PaylasimBox({
                           const sa = sonAktifText(z.son_aktif_at);
                           return (
                             <Text key={z.device_id} style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>
-                              <Text style={{ fontWeight: '600', color: Colors.onSurface }}>{cihazAdi(z.user_agent)}</Text>
+                              <Text style={{ fontWeight: '600', color: Colors.onSurface }}>{cihazAdi(z.user_agent, cNo.get(z.device_id))}</Text>
                               {'  '}<Text style={{ color: sa.canli ? '#86efac' : Colors.onSurfaceVariant, fontWeight: sa.canli ? '700' : '400' }}>{sa.canli ? '🟢 ' : ''}{sa.text}</Text>
                               {`  · Toplam ${formatSure(z.toplam_sure_sn)}`}{z.acilis_sayisi > 1 ? ` · ${z.acilis_sayisi} oturum` : ''}
                             </Text>
@@ -3135,6 +3160,7 @@ function ZiyaretGecmisi({ oturumlari, kartLog, paketToken, deviceFiltre, ilanBil
 }
 
 function PaylasimListesi({ paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, kartLog, oturumlari, paylasilanLinkler, onPaylasimSil, onPaketSil }: { paylasimGecmisi: PaylasimGecmisiItem[]; ekIlanlar: IlanOzet[]; ziyaretler: ZiyaretItem[]; kartGorunum: { paket_token: string; ilan_id: string; device_id: string; toplam_sure_sn: number; son_gorulme_at: string }[]; kartLog: KartLogItem[]; oturumlari: OturumItem[]; paylasilanLinkler: { token: string; baslik: string | null; musteri_token: string | null }[]; onPaylasimSil: (gecmisId: string) => void; onPaketSil: (paketToken: string) => void }) {
+  const cNo = cihazNumaralari(ziyaretler);
   const [acikPaketler, setAcikPaketler] = useState<Set<string>>(new Set());
   const [paketCihazFiltre, setPaketCihazFiltre] = useState<Record<string, string | null>>({});
   const [paketSekme, setPaketSekme] = useState<Record<string, 'ilgi' | 'hareket' | 'cihaz'>>({});
@@ -3227,7 +3253,7 @@ function PaylasimListesi({ paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, 
                         const sa = sonAktifText(z.son_aktif_at);
                         return (
                           <View key={z.device_id} style={{ flexDirection: 'row', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.onSurface }}>{cihazAdi(z.user_agent)}</Text>
+                            <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.onSurface }}>{cihazAdi(z.user_agent, cNo.get(z.device_id))}</Text>
                             <Text style={{ fontSize: 11, color: sa.canli ? '#86efac' : Colors.onSurfaceVariant, fontWeight: sa.canli ? '700' : '400' }}>{sa.canli ? '🟢 ' : ''}{sa.text}</Text>
                             <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>· Toplam {formatSure(z.toplam_sure_sn)}</Text>
                             {z.acilis_sayisi > 1 ? <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>· {z.acilis_sayisi} oturum</Text> : null}
@@ -3262,8 +3288,8 @@ function PaylasimListesi({ paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, 
         });
         const paketZ = Array.from(byDevice.values()).sort((a, b) => new Date(b.son_aktif_at).getTime() - new Date(a.son_aktif_at).getTime());
         // aynı model telefonlar ayırt edilsin: ilk girişe göre #1, #2...
-        const cihazNo = new Map([...paketZ].sort((a, b) => new Date(a.ilk_giris_at).getTime() - new Date(b.ilk_giris_at).getTime()).map((z, i) => [z.device_id, i + 1]));
-        const cihazEtiket = (z: { device_id: string; user_agent: string | null }) => `${paketZ.length > 1 ? `#${cihazNo.get(z.device_id)} ` : ''}${cihazAdi(z.user_agent)}`;
+        // numara müşteri başına tek (cihazNumaralari) — her bölümde aynı cihaz aynı ad
+        const cihazEtiket = (z: { device_id: string; user_agent: string | null }) => cihazAdi(z.user_agent, cNo.get(z.device_id));
         const canliN = paketZ.filter(z => sonAktifText(z.son_aktif_at).canli).length;
         const listedeGorulen = new Set(kartGorunum.filter(k => k.paket_token === gPaketToken && k.toplam_sure_sn > 0).map(k => k.ilan_id)).size;
         const selDevice = paketCihazFiltre[g.key] && byDevice.has(paketCihazFiltre[g.key]!) ? paketCihazFiltre[g.key]! : null;
