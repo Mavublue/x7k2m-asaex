@@ -251,6 +251,9 @@ export default function IlanDetayScreen() {
   const [aktifFoto, setAktifFoto] = useState(0);
   const [aciklamaTab, setAciklamaTab] = useState<'not' | 'musteri'>('not');
   const [musteriGorunum, setMusteriGorunum] = useState(false);
+  // 🚫 Bu ilanı istemeyen müşteriler + sebepleri (Jarvis ilan_red kartıyla kaydedilir; 12-05)
+  const [itirazlar, setItirazlar] = useState<any[]>([]);
+  const [itirazAcik, setItirazAcik] = useState(false);
   const [telefon, setTelefon] = useState('');
   const [eslesModal, setEslesModal] = useState(false);
   const [musteriler, setMusteriler] = useState<any[]>([]);
@@ -307,6 +310,9 @@ export default function IlanDetayScreen() {
       .then(({ data }) => {
         if (data) setOzellikAdlari(data.map((r: any) => r.ozellikler?.ad).filter(Boolean));
       });
+    supabase.from('musteri_ilan_red').select('id, musteri_id, sebep, fiyat, updated_at, musteriler(ad, soyad, etiketler)')
+      .eq('ilan_id', id).order('updated_at', { ascending: false })
+      .then(({ data }) => setItirazlar(data ?? []));
   }, [id]);
 
   useEffect(() => {
@@ -936,6 +942,46 @@ export default function IlanDetayScreen() {
                   ? <Text style={styles.aciklama}>{ilan.musteri_aciklamasi}</Text>
                   : <Text style={styles.aciklamaYok}>Müşteri açıklaması eklenmemiş</Text>
               )}
+            </View>
+          )}
+
+          {/* 🚫 İtirazlar: bu ilanı istemeyenler (emlakçı notunu şişirmeden) */}
+          {itirazlar.length > 0 && !musteriGorunum && (
+            <View style={styles.section}>
+              <TouchableOpacity onPress={() => setItirazAcik(a => !a)} style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <Text style={[styles.sectionTitle, { marginBottom: 0 }]}>🚫 İtirazlar ({itirazlar.length})</Text>
+                <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginLeft: 6, flex: 1 }}>bu ilanı istemeyenler</Text>
+                <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{itirazAcik ? '▲' : '▼'}</Text>
+              </TouchableOpacity>
+              {itirazAcik && itirazlar.map(r => {
+                const m = r.musteriler ?? {};
+                const etk = m.etiketler ? `#${String(m.etiketler).trim()} ` : '';
+                return (
+                  <View key={r.id} style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: 10, gap: 8 }}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 14, color: Colors.onSurface }}>
+                        <Text style={{ fontWeight: '700', color: Colors.primary }} onPress={() => router.push(`/musteri/${r.musteri_id}` as any)}>
+                          {etk}{[m.ad, m.soyad].filter(Boolean).join(' ')}
+                        </Text>
+                        {` · ${r.sebep || 'sebep yazılmadı'}`}
+                      </Text>
+                      <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>
+                        {new Date(r.updated_at).toLocaleDateString('tr-TR')}{r.fiyat != null ? ` · o gün ₺${Number(r.fiyat).toLocaleString('tr-TR')}` : ''}
+                      </Text>
+                    </View>
+                    <TouchableOpacity hitSlop={10} onPress={() => Alert.alert('İtiraz kaldırılsın mı?', 'İlan bu müşteriye yeniden önerilebilir.', [
+                      { text: 'Vazgeç', style: 'cancel' },
+                      { text: 'Kaldır', style: 'destructive', onPress: async () => {
+                        const { error } = await supabase.from('musteri_ilan_red').delete().eq('id', r.id);
+                        if (error) { Alert.alert('Silinemedi', error.message); return; }
+                        setItirazlar(l => l.filter(x => x.id !== r.id));
+                      } },
+                    ])}>
+                      <Text style={{ fontSize: 16, color: Colors.onSurfaceVariant }}>✕</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
             </View>
           )}
 

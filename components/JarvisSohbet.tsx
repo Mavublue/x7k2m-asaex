@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -122,10 +122,11 @@ function kartBaslik(kart: Kart) {
     case 'gelistirme': return '🛠 Geliştirme notu al';
     case 'bildirim_okundu': return '🔔 Bildirimleri okundu yap';
     case 'kural_kapat': return '⏸ Nöbetçi kuralını kapat';
+    case 'ilan_red': return '🚫 İlanı "istemiyor" olarak işaretle';
     default: return ROZET[kart.tur];
   }
 }
-const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat'];
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat', 'ilan_red'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -135,7 +136,9 @@ function istekYaz(i: any) {
   if (!i) return '';
   const butce = (i.butce_min || i.butce_max) ? `${i.butce_min ? fiyatYaz(i.butce_min) : '—'} – ${i.butce_max ? fiyatYaz(i.butce_max) : '—'}` : null;
   return [i.satilik_kiralik, i.tip, butce, i.tercih_konum ? String(i.tercih_konum).split('|').join(', ') : null,
-    i.min_oda ? `min ${i.min_oda}` : null].filter(Boolean).join(' · ');
+    i.min_oda ? `min ${i.min_oda}` : null,
+    Array.isArray(i.ozellik_adlari) ? (i.ozellik_adlari.length ? `şart: ${i.ozellik_adlari.join(', ')}` : 'özellik şartı yok') : null,
+    i.ozellik_haric_adlari?.length ? `istemiyor: ${i.ozellik_haric_adlari.join(', ')}` : null].filter(Boolean).join(' · ');
 }
 function tarihYaz(iso: string, saatli: boolean) {
   const d = new Date(iso);
@@ -400,7 +403,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     const iIds = [...new Set([
       ...kartlar.filter(k => k.tur === 'ilan_gonder').flatMap(k => k.veri?.ilan_ids ?? []),
       ...kartlar.filter(k => k.tur === 'ilan_goster').flatMap(k => (k.veri?.eksik ?? []).map((e: any) => e.id)),
-      ...kartlar.filter(k => k.tur === 'ilan_durum' || k.tur === 'ilan_fiyat').map(k => k.veri?.ilan_id),
+      ...kartlar.filter(k => k.tur === 'ilan_durum' || k.tur === 'ilan_fiyat' || k.tur === 'ilan_red').map(k => k.veri?.ilan_id),
     ].filter(Boolean))] as string[];
     const nolar = [...new Set(liste.flatMap(k => cevapIlanNolari(k.cevap)))];
     if (mIds.length) {
@@ -598,6 +601,11 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         : await supabase.from('jarvis_hafiza').insert({ metin: String(v.metin).slice(0, 300) });
       return error?.message ?? null;
     }
+    if (kart.tur === 'ilan_red') {
+      // Fiyat + emsal o anki haliyle sunucuda yazılır; K16 bu fiyatın altına inince hatırlatır
+      const { error } = await supabase.rpc('ilan_red_kaydet', { p_musteri: kart.musteri_id, p_ilan: v.ilan_id, p_sebep: v.sebep ?? '' });
+      return error?.message ?? null;
+    }
     if (kart.tur === 'kural_kapat') {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return 'oturum yok';
@@ -712,6 +720,21 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         <Text style={styles.govde}>
           {kart.veri.islem === 'sil' ? 'Unut: ' : 'Hatırla: '}<Text style={{ fontWeight: '700' }}>“{kart.veri.metin}”</Text>
         </Text>
+      );
+    }
+    if (kart.tur === 'ilan_red') {
+      const v = kart.veri;
+      return (
+        <View>
+          {ilanlar[v.ilan_id] ? ilanSatir(v.ilan_id) : <Text style={styles.soluk}>#{v.portfoy_no} · {v.baslik} · {v.oda ?? ''} · {v.yer}</Text>}
+          <Text style={[styles.govde, { marginTop: 4 }]}>Sebep: <Text style={{ fontWeight: '700' }}>{v.sebep || 'yazılmadı'}</Text></Text>
+          {!!v.onceki_tarih && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>
+            {`Zaten kayıtlı (${tarihYaz(v.onceki_tarih, false)}${v.onceki_fiyat != null ? `, ${fiyatYaz(v.onceki_fiyat)}` : ''}${v.onceki_sebep ? `: “${v.onceki_sebep}”` : ''}) → bugünkü fiyatla yenilenir.`}
+          </Text>}
+          <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>
+            {`Bu ilan ona önerilmez. Fiyatı ${v.fiyat != null ? fiyatYaz(v.fiyat) : 'bugünkü fiyatın'} altına inerse ya da benzerlerinin en ucuzu olursa Nöbetçi (K16) hatırlatır.`}
+          </Text>
+        </View>
       );
     }
     if (kart.tur === 'kural_kapat') {
@@ -1971,7 +1994,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     const y = (jv[o.id] ?? '').trim();
     if (!y) return;
     const ad = [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ');
-    const no = o.ilanlar?.portfoy_no ? ` #${o.ilanlar.portfoy_no}` : '';
+    const no = o.ilanlar?.portfoy_no ? ` ilan #${o.ilanlar.portfoy_no}` : '';
     const kr = kurallar[kuralKod(o.kural)];
     await karar(o.id, 'jarvis');
     komut(`[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: ${o.gerekce ?? ''}${no}: ${o.baslik}]`

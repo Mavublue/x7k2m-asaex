@@ -529,6 +529,9 @@ export default function MusteriDetayScreen() {
     if (i.butce_max) alanlar.butceMax = formatButce(String(i.butce_max));
     if (i.tercih_konum) alanlar.konumlar = String(i.tercih_konum).split('|').map((x: string) => x.trim()).filter(Boolean);
     if (i.min_oda) alanlar.minOda = i.min_oda;
+    // Jarvis özellik değişikliği: değişiklikten sonraki TAM liste (verilmediyse anahtar yok → mevcut korunur)
+    if (Array.isArray(i.ozellik_ids)) alanlar.ozelIstekler = i.ozellik_ids;
+    if (Array.isArray(i.ozellik_ids_haric)) alanlar.ozelIstekler_haric = i.ozellik_ids_haric;
     const bos: IstekState = { satilikKiralik: '', tipler: [], tipler_haric: [], butceMin: '', butceMax: '', konumlar: [], minOda: '', binaYaslari: [], binaYaslari_haric: [], ozelIstekler: [], ozelIstekler_haric: [] };
     setIstekler(p => j.islem === 'degistir' && p.length
       ? [{ ...p[0], ...alanlar }, ...p.slice(1)]
