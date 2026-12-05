@@ -579,7 +579,7 @@ export default function MusteriDetayScreen() {
       supabase.rpc('get_musteri_linkleri', { p_musteri_id: id }),
       supabase.rpc('get_musteri_kart_gorunumleri', { p_musteri_id: id }),
       supabase.rpc('get_musteri_kart_loglari', { p_musteri_id: id }),
-      supabase.from('link_dolmus_acilis').select('id, created_at, etiket, tur, user_agent')
+      supabase.from('link_dolmus_acilis').select('id, created_at, etiket, tur, user_agent, device_id')
         .eq('musteri_id', id).eq('bot', false).order('created_at', { ascending: false }).limit(200),
     ]);
     setDolmusAcilis(((dolmusRes.data ?? []) as any[]).filter(r => !isBotUA(r.user_agent)) as any);
@@ -2602,9 +2602,9 @@ type ZiyaretItem = { paket_token: string | null; musteri_token: string | null; i
 type OturumItem = { paket_token: string | null; ilan_id: string | null; device_id: string; baslama_at: string; son_aktif_at: string; user_agent: string | null };
 type KartLogItem = { paket_token: string; ilan_id: string; device_id: string; sn: number; at: string };
 
-type DolmusAcilisItem = { id: string; created_at: string; etiket: string | null; tur: string | null; user_agent: string | null };
+type DolmusAcilisItem = { id: string; created_at: string; etiket: string | null; tur: string | null; user_agent: string | null; device_id?: string | null };
 
-function DolmusAcilisKart({ liste }: { liste: DolmusAcilisItem[] }) {
+function DolmusAcilisKart({ liste, cNo }: { liste: DolmusAcilisItem[]; cNo: Map<string, string> }) {
   const [acik, setAcik] = useState(false);
   if (!liste.length) return null;
   const son = liste[0];
@@ -2624,7 +2624,7 @@ function DolmusAcilisKart({ liste }: { liste: DolmusAcilisItem[] }) {
             <View key={d.id} style={{ flexDirection: 'row', gap: 8, alignItems: 'center', paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: 'rgba(0,0,0,0.25)' }}>
               <Text style={{ fontSize: 11, fontWeight: '700', color: Colors.onSurface }}>{paylasimTarihKisa(d.created_at)}</Text>
               <Text style={{ flex: 1, fontSize: 11, color: Colors.onSurface }} numberOfLines={1}>{d.tur === 'liste' ? '📋 ' : '🏠 '}{d.etiket || (d.tur === 'liste' ? 'Liste' : 'İlan')}</Text>
-              <Text style={{ fontSize: 10, color: Colors.onSurfaceVariant }}>{cihazKisa(d.user_agent)}</Text>
+              <Text style={{ fontSize: 10, color: Colors.onSurfaceVariant }}>{cihazKisa(d.user_agent)}{d.device_id ? cNo.get(d.device_id) ?? '' : ''}</Text>
             </View>
           ))}
         </View>
@@ -2713,7 +2713,7 @@ function PaylasimBox({
           ))}
 
           {/* Süresi dolmuşken açmaya çalıştı */}
-          <DolmusAcilisKart liste={dolmusAcilis} />
+          <DolmusAcilisKart liste={dolmusAcilis} cNo={cNo} />
 
           {/* Paylaşılan Linkler (sadece "Genel" müşteride) */}
           {isGenel && (
