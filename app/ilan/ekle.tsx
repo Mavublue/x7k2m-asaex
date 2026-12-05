@@ -14,6 +14,7 @@ import { youtubeId, youtubeNormalize } from '../../lib/youtube';
 import { getUploadUrl, optimizePhoto, getWatermarkText } from '../../lib/r2';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 import MapPickerModal from '../../components/MapPickerModal';
+import SiteAdiAlani, { useSiteAdi } from '../../components/SiteAdiAlani';
 import FotoGridSortable from '../../components/FotoGridSortable';
 import { TURKIYE, IL_LISTESI, getMahalleler, getMahalleGruplar } from '../../constants/turkiye';
 
@@ -101,6 +102,7 @@ export default function IlanEkleScreen() {
   const [loading, setLoading] = useState(false);
   const [userId, setUserId] = useState('');
   const [ilanId] = useState(() => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16); }));
+  const site = useSiteAdi(ilanId);
   const [fotograflar, setFotograflar] = useState<string[]>([]);
   const [gizliFotograflar, setGizliFotograflar] = useState<string[]>([]);
   const [fotoDragging, setFotoDragging] = useState(false);
@@ -364,6 +366,7 @@ export default function IlanEkleScreen() {
       const { error: jErr } = await supabase.from('ilan_ozellikler').upsert(rows, { onConflict: 'ilan_id,ozellik_id', ignoreDuplicates: true });
       if (jErr) { Alert.alert('Özellik kaydı hatası', jErr.message); setLoading(false); return; }
     }
+    if (!error) await site.kaydet();
     if (error) {
       Alert.alert('Hata', error.message);
     } else if (taslak) {
@@ -643,6 +646,10 @@ export default function IlanEkleScreen() {
                 />
               </>
             )}
+          </FormGroup>
+
+          <FormGroup label="Site Adı">
+            <SiteAdiAlani siteAdi={site.siteAdi} setSiteAdi={site.setSiteAdi} oneriler={site.oneriler} inputStyle={styles.input} />
           </FormGroup>
 
           <FormGroup label="YouTube Video Linki">
