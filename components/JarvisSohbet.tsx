@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red' | 'ilan_gizle';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor', ilan_gizle: '🙈 Müşteriden gizle',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -123,10 +123,11 @@ function kartBaslik(kart: Kart) {
     case 'bildirim_okundu': return '🔔 Bildirimleri okundu yap';
     case 'kural_kapat': return '⏸ Nöbetçi kuralını kapat';
     case 'ilan_red': return '🚫 İlanı "istemiyor" olarak işaretle';
+    case 'ilan_gizle': return v.gizle ? '🙈 İlanı müşterilerden gizle' : '👁 İlanı müşterilere aç';
     default: return ROZET[kart.tur];
   }
 }
-const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat', 'ilan_red'];
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat', 'ilan_red', 'ilan_gizle'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -188,7 +189,14 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   const [hafizaAcik, setHafizaAcik] = useState(false);
   const [acikIsAcik, setAcikIsAcik] = useState(false);
   const [acikIsSayi, setAcikIsSayi] = useState<number | null>(null);
-  const { acikIsler, rapor } = useLocalSearchParams<{ acikIsler?: string; rapor?: string }>();
+  const { acikIsler, rapor, jarvisIlan } = useLocalSearchParams<{ acikIsler?: string; rapor?: string; jarvisIlan?: string }>();
+  // 🏠 İlan seç: İlanlarım (harita, filtreler) seçim modunda açılır; seçilen ilan buraya param ile döner → mesajın başına [ilan:NO]
+  const [secIlan, setSecIlan] = useState<{ id: string; no: string; baslik: string; foto: string | null } | null>(null);
+  useEffect(() => {
+    if (!jarvisIlan || ilanModu) return;
+    router.setParams({ jarvisIlan: undefined });
+    try { const v = JSON.parse(jarvisIlan); if (v?.no) setSecIlan(v); } catch {}
+  }, [jarvisIlan]);
   const raporRef = useRef(!!rapor); // ilk açılışta son sohbeti geri yükleme
   useEffect(() => {  // Nöbetçi/satış bildiriminden gelindiyse rapor (ana sayfa) ekranı
     if (!rapor || ilanModu) return;
@@ -403,7 +411,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     const iIds = [...new Set([
       ...kartlar.filter(k => k.tur === 'ilan_gonder').flatMap(k => k.veri?.ilan_ids ?? []),
       ...kartlar.filter(k => k.tur === 'ilan_goster').flatMap(k => (k.veri?.eksik ?? []).map((e: any) => e.id)),
-      ...kartlar.filter(k => k.tur === 'ilan_durum' || k.tur === 'ilan_fiyat' || k.tur === 'ilan_red').map(k => k.veri?.ilan_id),
+      ...kartlar.filter(k => k.tur === 'ilan_durum' || k.tur === 'ilan_fiyat' || k.tur === 'ilan_red' || k.tur === 'ilan_gizle').map(k => k.veri?.ilan_id),
     ].filter(Boolean))] as string[];
     const nolar = [...new Set(liste.flatMap(k => cevapIlanNolari(k.cevap)))];
     if (mIds.length) {
@@ -443,8 +451,9 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     let t = yazi.trim();
     if (!t || gonderiyor) return;
     // İlan modu: Jarvis hangi ilandan bahsedildiğini bilsin
-    const ilanOnek = ilanModu && ilanNoStr && !ILAN_ONEK_RE.test(t) ? `[ilan:${ilanNoStr}] ` : '';
-    const sohbetBaslik = ilanModu && ilanNoStr ? `🏠 #${ilanNoStr} · ${baslikUret(t)}` : baslikUret(t);
+    const ilanOnek = ILAN_ONEK_RE.test(t) ? ''
+      : ilanModu && ilanNoStr ? `[ilan:${ilanNoStr}] ` : !ilanModu && secIlan ? `[ilan:${secIlan.no}] ` : '';
+    const sohbetBaslik = ilanModu && ilanNoStr ? `🏠 #${ilanNoStr} · ${baslikUret(t)}` : secIlan ? `🏠 #${secIlan.no} · ${baslikUret(t)}` : baslikUret(t);
     t = ilanOnek + t;
     setGonderiyor(true);
     try {
@@ -457,6 +466,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
       const { error } = await supabase.from('jarvis_komutlar').insert({ metin: t, sohbet_id: sid });
       if (error) { Alert.alert('Gönderilemedi', error.message); return; }
       setMetin('');
+      setSecIlan(null);
       if (sid !== secili) setSecili(sid); else await yukle();
       sohbetleriYukle();
     } finally {
@@ -580,6 +590,14 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
       const { error } = await supabase.from('ilanlar').update(alan).eq('id', v.ilan_id);
       return error?.message ?? null;
     }
+    if (kart.tur === 'ilan_gizle') {
+      if (!v.gizle) { // ilan formundaki kural: müşteriye görünür ilanda müşteri konumu şart
+        const { data: il } = await supabase.from('ilanlar').select('musteri_lat, musteri_lng').eq('id', v.ilan_id).single();
+        if (!il?.musteri_lat || !il?.musteri_lng) return 'ilanda müşteri konumu yok; ilan formundan ekleyip aç';
+      }
+      const { error } = await supabase.from('ilanlar').update({ musteri_gizle: !!v.gizle }).eq('id', v.ilan_id);
+      return error?.message ?? null;
+    }
     if (kart.tur === 'link_uzat') {
       // Müşteri detayındaki "Süreyi Uzat" ile aynı: token + o token'ın paketleri
       const { data: { session } } = await supabase.auth.getSession();
@@ -693,6 +711,27 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
             {kart.tur === 'ilan_durum' ? `${v.eski_durum ?? '—'} → ` : `${fiyatYaz(v.eski_fiyat)} → `}
             <Text style={{ fontWeight: '700' }}>{kart.tur === 'ilan_durum' ? v.durum : fiyatYaz(v.fiyat)}</Text>
           </Text>
+        </View>
+      );
+    }
+    if (kart.tur === 'ilan_gizle') {
+      const v = kart.veri;
+      return (
+        <View>
+          {ilanlar[v.ilan_id] ? ilanSatir(v.ilan_id) : <Text style={styles.soluk}>{v.baslik} · {v.oda ?? ''} · {v.yer}</Text>}
+          <Text style={[styles.govde, { marginTop: 4 }]}>
+            {v.gizle ? <>İlan <Text style={{ fontWeight: '700' }}>Aktif</Text> kalır, müşteriler göremez (linklerde çıkmaz).</>
+              : <>İlan müşterilere <Text style={{ fontWeight: '700' }}>tekrar görünür</Text> olur.</>}
+          </Text>
+          {!!v.ilgilenenler?.length && (
+            <Text style={[styles.govde, { marginTop: 6, fontSize: 13 }]}>
+              <Text style={styles.soluk}>Bu evle ilgilenen başka müşteriler (yedek alıcı): </Text>
+              {v.ilgilenenler.map((m: any, i: number) => (
+                <Text key={m.id}>{i > 0 ? ', ' : ''}<Text onPress={() => musteriAc(m.id)} style={{ color: '#38bdf8' }}>{m.ad}</Text>
+                  <Text style={styles.soluk}>{` (${m.n} kez${m.dk ? `, ${m.dk} dk` : ''})`}</Text></Text>
+              ))}
+            </Text>
+          )}
         </View>
       );
     }
@@ -1031,9 +1070,24 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
         {/* Yazma kutusu */}
         <View style={styles.yazAlan}>
+          {!ilanModu && secIlan && (
+            <View style={styles.secIlan}>
+              {secIlan.foto ? <R2Image source={secIlan.foto} style={{ width: 44, height: 32, borderRadius: 6 }} resizeMode="cover" size="sm" /> : <Text>🏠</Text>}
+              <Text numberOfLines={1} style={{ flex: 1, color: J.yazi, fontSize: 13 }}>
+                <Text style={{ fontWeight: '700' }}>#{secIlan.no}</Text> <Text style={{ color: J.soluk }}>{secIlan.baslik}</Text>
+              </Text>
+              <Pressable onPress={() => setSecIlan(null)} hitSlop={8}><Text style={{ color: J.soluk, fontSize: 16 }}>✕</Text></Pressable>
+            </View>
+          )}
           <View style={[styles.yaz, odak && { borderColor: 'rgba(34,211,238,0.6)', shadowOpacity: 0.35 }]}>
+            {!ilanModu && (
+              <Pressable onPress={() => router.navigate({ pathname: '/(tabs)/ilanlar', params: { jarvisSec: String(Date.now()) } } as any)}
+                hitSlop={6} style={styles.ilanBtn}>
+                <Text style={{ fontSize: 17 }}>🏠</Text>
+              </Pressable>
+            )}
             <TextInput value={metin} onChangeText={setMetin} placeholderTextColor="#4d6a80"
-              placeholder={ilanModu ? `#${ilan!.portfoy_no ?? ''} hakkında yaz…` : "Jarvis'e yaz…"}
+              placeholder={ilanModu ? `#${ilan!.portfoy_no ?? ''} hakkında yaz…` : secIlan ? `#${secIlan.no} hakkında yaz…` : "Jarvis'e yaz…"}
               onFocus={() => setOdak(true)} onBlur={() => setOdak(false)}
               multiline style={{ flex: 1, minHeight: 40, maxHeight: 120, color: J.yazi, fontSize: 15, paddingVertical: 8 }} />
             <GonderBtn aktif={!!metin.trim() && !gonderiyor} yukleniyor={gonderiyor} onPress={() => komutGonder(metin)} />
@@ -1720,6 +1774,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(7,13,24,0.92)', borderWidth: 1, borderColor: 'rgba(34,211,238,0.45)',
   },
   yazAlan: { padding: 10, borderTopWidth: 1, borderTopColor: J.cizgi, backgroundColor: 'rgba(5,9,16,0.98)' },
+  secIlan: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 5, paddingHorizontal: 8, marginBottom: 6, borderRadius: 10,
+    borderWidth: 1, borderColor: 'rgba(34,211,238,0.35)', backgroundColor: 'rgba(34,211,238,0.08)' },
+  ilanBtn: { width: 36, height: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center', alignSelf: 'center', marginRight: 6,
+    borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(34,211,238,0.08)' },
   yaz: {
     flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingVertical: 5, paddingRight: 5, paddingLeft: 14, borderRadius: 16,
     backgroundColor: 'rgba(10,20,34,0.9)', borderWidth: 1, borderColor: 'rgba(34,211,238,0.22)',

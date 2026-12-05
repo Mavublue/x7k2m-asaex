@@ -330,7 +330,26 @@ export default function IlanlarScreen() {
   };
   const [jg, setJg] = useState<JarvisGoster | null>(null);
   const [jgSekme, setJgSekme] = useState<'tumu' | 'benzer' | 'tam' | 'belki' | 'gonderildi'>('tumu');
-  const { jarvisGoster } = useLocalSearchParams<{ jarvisGoster?: string }>();
+  const { jarvisGoster, jarvisSec } = useLocalSearchParams<{ jarvisGoster?: string; jarvisSec?: string }>();
+  // Jarvis "🏠 İlan seç": ilana basınca açılmaz, Jarvis'e döner ([ilan:NO]); ✕ ile vazgeç
+  const [jSec, setJSec] = useState(false);
+  const jSecOnceki = useRef<'liste' | 'harita'>('liste');
+  useEffect(() => {
+    if (!jarvisSec) return;
+    router.setParams({ jarvisSec: undefined });
+    if (!jSec) jSecOnceki.current = gorunum;
+    setJSec(true);
+    setGorunum('harita');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jarvisSec]);
+  function jSecBitir() { setJSec(false); setGorunum(jSecOnceki.current); }
+  function jarvisaSec(ilan: Ilan) {
+    const no = String((ilan as any).portfoy_no ?? '').replace(/\D/g, '');
+    if (!no) { Alert.alert('Uyarı', 'Bu ilanın portföy numarası yok.'); return; }
+    jSecBitir();
+    setSeciliIlan(null);
+    router.navigate({ pathname: '/(tabs)/jarvis', params: { jarvisIlan: JSON.stringify({ id: ilan.id, no, baslik: ilan.baslik, foto: ilan.fotograflar?.[0] ?? null }) } } as any);
+  }
   useEffect(() => {
     if (!jarvisGoster) return;
     router.setParams({ jarvisGoster: undefined });
@@ -928,6 +947,15 @@ export default function IlanlarScreen() {
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
 
+      {jSec && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#08101c' }}>
+          <Text style={{ flex: 1, color: '#d7f2ff', fontWeight: '800', fontSize: 14 }}>🤖 Jarvis için ilan seç <Text style={{ fontWeight: '400', fontSize: 12, color: '#7f97ad' }}>ilana bas</Text></Text>
+          <TouchableOpacity onPress={() => { jSecBitir(); router.navigate('/(tabs)/jarvis' as any); }} hitSlop={8}>
+            <Text style={{ color: '#d7f2ff', fontSize: 18 }}>✕</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       {jg && (() => {
         const aktifG = ilanlar.filter(i => jg.ilan[i.id] && i.durum === 'Aktif');
         const sayi = {
@@ -1057,7 +1085,7 @@ export default function IlanlarScreen() {
             return (
               <TouchableOpacity
                 style={[styles.mapPopup, { top, left, width: POPUP_W }, secimModu && popupSecili && { borderWidth: 3, borderColor: Colors.primary }]}
-                onPress={() => secimModu ? secimToggle(seciliIlan.id) : router.push(`/ilan/${seciliIlan.id}` as any)}
+                onPress={() => jSec ? jarvisaSec(seciliIlan) : secimModu ? secimToggle(seciliIlan.id) : router.push(`/ilan/${seciliIlan.id}` as any)}
                 activeOpacity={0.92}
               >
                 {seciliIlan.fotograflar?.[0] ? (
@@ -1099,7 +1127,7 @@ export default function IlanlarScreen() {
           extraData={[secimModu, seciliIds, kartModu, jg]}
           initialNumToRender={6} maxToRenderPerBatch={6} windowSize={7}
           ItemSeparatorComponent={ListeAra}
-          renderItem={({ item: ilan }) => <IlanKart ilan={ilan} secimModu={secimModu} secili={seciliIds.has(ilan.id)} onToggle={() => secimToggle(ilan.id)} kompakt={kartModu === 'kucuk'}
+          renderItem={({ item: ilan }) => <IlanKart ilan={ilan} secimModu={secimModu} secili={seciliIds.has(ilan.id)} onToggle={() => secimToggle(ilan.id)} kompakt={kartModu === 'kucuk'} onSec={jSec ? () => jarvisaSec(ilan) : undefined}
               jarvis={jg?.ilan[ilan.id] ? {
                 sebep: jg.ilan[ilan.id].grup === 'tam' ? null : `${{ belki: '🤔', gonderildi: '📤', benzer: '🔁', tam: '' }[jg.ilan[ilan.id].grup]} ${jg.ilan[ilan.id].sebep}`,
                 gonderildi: jg.ilan[ilan.id].grup === 'gonderildi', benzer: jg.ilan[ilan.id].grup === 'benzer', paylasildi: jg.paylasilan.includes(ilan.id),
@@ -1906,7 +1934,7 @@ function FilterSection({ title, children }: { title: string; children: React.Rea
 
 const ListeAra = () => <View style={{ height: Spacing.md }} />;
 
-function IlanKart({ ilan, secimModu, secili, onToggle, kompakt, jarvis }: { ilan: Ilan; secimModu?: boolean; secili?: boolean; onToggle?: () => void; kompakt?: boolean; jarvis?: { sebep: string | null; gonderildi?: boolean; benzer?: boolean; paylasildi: boolean } }) {
+function IlanKart({ ilan, secimModu, secili, onToggle, kompakt, jarvis, onSec }: { ilan: Ilan; secimModu?: boolean; secili?: boolean; onToggle?: () => void; kompakt?: boolean; onSec?: () => void; jarvis?: { sebep: string | null; gonderildi?: boolean; benzer?: boolean; paylasildi: boolean } }) {
   const ilkFoto = ilan.fotograflar?.[0];
   const iptal = ilan.durum === 'İptal';
   // Jarvis görünümü: "belki" sebebi + paylaşıldı etiketi
@@ -1928,7 +1956,7 @@ function IlanKart({ ilan, secimModu, secili, onToggle, kompakt, jarvis }: { ilan
     return (
       <TouchableOpacity
         style={[styles.kompaktKart, ilan.tip === 'Kiralık' ? { borderWidth: 2, borderColor: ilan.musteri_gizle ? '#ffc89c' : '#fd761a' } : !ilan.musteri_gizle && styles.kompaktKartAcik, iptal && { opacity: 0.55 }, secimModu && secili && { borderWidth: 3, borderColor: Colors.primary }]}
-        onPress={() => secimModu ? onToggle?.() : router.push(`/ilan/${ilan.id}`)}
+        onPress={() => onSec ? onSec() : secimModu ? onToggle?.() : router.push(`/ilan/${ilan.id}`)}
         activeOpacity={0.85}
       >
         {ilkFoto ? (
@@ -1971,7 +1999,7 @@ function IlanKart({ ilan, secimModu, secili, onToggle, kompakt, jarvis }: { ilan
   return (
     <TouchableOpacity
       style={[styles.kart, ilan.tip === 'Kiralık' ? { borderWidth: 4, borderColor: ilan.musteri_gizle ? '#ffc89c' : '#fd761a' } : !ilan.musteri_gizle && styles.kartAcik, iptal && styles.kartIptal, secimModu && secili && { borderWidth: 4, borderColor: Colors.primary }]}
-      onPress={() => secimModu ? onToggle?.() : router.push(`/ilan/${ilan.id}`)}
+      onPress={() => onSec ? onSec() : secimModu ? onToggle?.() : router.push(`/ilan/${ilan.id}`)}
     >
       {ilkFoto ? (
         <R2Image source={ilkFoto} style={[styles.image, iptal && styles.imageIptal]} resizeMode="cover" size="sm" />
