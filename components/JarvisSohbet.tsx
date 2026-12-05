@@ -1904,7 +1904,7 @@ function AcikIslerModal({ acik, kapat, musteriAc, sayiDegisti }: {
 // Nöbetçi kart metni: müşteri adları (önünde #etiket) → müşteri popup; "#1620" ilan no'ları → ilan popup (renk/stil değişmez).
 // Sayı/harf içindeki eşleşmeler atlanır. Web: ilan-web JarvisSohbet.tsx nobetMetin
 function nobetMetin(t: string, list: { id: string; ad: string }[] | undefined, etk: Record<string, string>, ilanNo: Record<string, string>,
-  mAc: (id: string) => void, iAc: (id: string) => void): ReactNode {
+  mAc: (id: string) => void, iAc: (id: string) => void, link?: object): ReactNode {
   const ads = (list ?? []).filter(m => m?.ad).sort((a, b) => b.ad.length - a.ad.length);
   const kalip = [...ads.map(m => m.ad.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), '#\\d{3,6}'];
   const p = t.split(new RegExp('(' + kalip.join('|') + ')', 'g'));
@@ -1914,12 +1914,12 @@ function nobetMetin(t: string, list: { id: string; ad: string }[] | undefined, e
     if (/^#\d+$/.test(x)) {
       const id = ilanNo[x.slice(1)];
       if (!id || harf(p[i + 1]?.[0])) return x;
-      return <Text key={i} onPress={() => iAc(id)}>{x}</Text>;
+      return <Text key={i} onPress={() => iAc(id)} style={link}>{x}</Text>;
     }
     const m = ads.find(y => y.ad === x);
     if (!m || harf(p[i - 1]?.slice(-1)) || harf(p[i + 1]?.[0])) return x;
     const e2 = etk[m.id];
-    return <Text key={i} onPress={() => mAc(m.id)}>{e2 && e2 !== m.ad ? `#${e2} ` : ''}{x}</Text>;
+    return <Text key={i} onPress={() => mAc(m.id)} style={link}>{e2 && e2 !== m.ad ? `#${e2} ` : ''}{x}</Text>;
   });
 }
 type NobetKural = { kod: string; ad: string; aciklama: string; aktif: boolean; oneri30: number; atlandi30: number };
@@ -1950,7 +1950,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     // #ilan no → id, müşteri id → #etiket
     const nolar = new Set<string>(); const mids = new Set<string>();
     for (const o of data ?? []) {
-      for (const m of String(o.gerekce ?? '').matchAll(/#(\d{3,6})/g)) nolar.add(m[1]);
+      for (const m of `${o.baslik ?? ''} ${o.gerekce ?? ''}`.matchAll(/#(\d{3,6})/g)) nolar.add(m[1]);
       if (o.musteri_id) mids.add(o.musteri_id);
       for (const m of o.veri?.musteriler ?? []) if (m?.id) mids.add(m.id);
     }
@@ -2014,10 +2014,13 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 <Text style={[styles.mono, { fontSize: 10.5, fontWeight: '700', color: sistem ? '#f87171' : '#fbbf24', marginBottom: 2 }]}>
                   {sistem ? '⚙️' : o.kural === 'K1' || o.kural === 'K2' ? '💡' : '🛡'} {o.kural}{kr ? ` · ${kr.ad.toLocaleUpperCase('tr-TR')}` : ''}
                 </Text>
-                {!o.musteri_id
-                  ? <Text style={[o.ilan_id ? styles.rkLink : styles.govde, { fontSize: 14, fontWeight: '700' }]} onPress={o.ilan_id ? () => ilanAc(o.ilan_id) : undefined}>{o.baslik}</Text>
-                  : <Text style={[styles.rkLink, { fontSize: 14 }]} onPress={() => musteriAc(o.musteri_id)}>{etk[o.musteri_id] && etk[o.musteri_id] !== o.musteriler?.ad ? `#${etk[o.musteri_id]} ` : ''}{o.baslik}</Text>}
-                {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]} onPress={o.musteri_id ? () => akisAc(o) : undefined}>
+                <Text style={[styles.govde, { fontSize: 14, fontWeight: '700' }]}>
+                  {o.musteri_id && o.musteriler?.ad && !String(o.baslik).includes(o.musteriler.ad) ? <>
+                    <Text style={styles.rkLink} onPress={() => musteriAc(o.musteri_id)}>{etk[o.musteri_id] && etk[o.musteri_id] !== o.musteriler.ad ? `#${etk[o.musteri_id]} ` : ''}{o.musteriler.ad}</Text> · </> : null}
+                  {nobetMetin(o.baslik, [...(o.musteri_id && o.musteriler?.ad ? [{ id: o.musteri_id, ad: o.musteriler.ad }] : []), ...(o.veri?.musteriler ?? [])],
+                    etk, ilanNo, musteriAc, ilanAc, styles.rkLink)}
+                </Text>
+                {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>
                   {nobetMetin(o.gerekce, o.veri?.musteriler, etk, ilanNo, musteriAc, ilanAc)}</Text>}
                 {neden[o.id] && kr && (
                   <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
