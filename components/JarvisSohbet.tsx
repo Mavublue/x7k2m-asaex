@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red' | 'ilan_gizle' | 'satis_kaydet';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red' | 'ilan_gizle' | 'satis_kaydet' | 'oneri_kapat';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor', ilan_gizle: '🙈 Müşteriden gizle', satis_kaydet: '💰 Satış',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor', ilan_gizle: '🙈 Müşteriden gizle', satis_kaydet: '💰 Satış', oneri_kapat: '🛡 Kartı kapat',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -125,10 +125,11 @@ function kartBaslik(kart: Kart) {
     case 'ilan_red': return '🚫 İlanı "istemiyor" olarak işaretle';
     case 'ilan_gizle': return v.gizle ? '🙈 İlanı müşterilerden gizle' : '👁 İlanı müşterilere aç';
     case 'satis_kaydet': return '💰 Satış fiyatını kaydet';
+    case 'oneri_kapat': return `🛡 ${v.kural} kartını kapat`;
     default: return ROZET[kart.tur];
   }
 }
-const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat', 'ilan_red', 'ilan_gizle', 'satis_kaydet'];
+const TOPLU_KART: KartTur[] = ['not', 'gorev', 'gorev_guncelle', 'musteri_durum', 'ilan_durum', 'ilan_fiyat', 'link_uzat', 'hafiza', 'gelistirme', 'bildirim_okundu', 'kural_kapat', 'ilan_red', 'ilan_gizle', 'satis_kaydet', 'oneri_kapat'];
 // Onayda mevcut form dolu açılan kartlar (kurallar formda: etiket, telefon, istek)
 const FORM_KART: KartTur[] = ['ilan_gonder', 'musteri_ekle', 'musteri_istek'];
 const GOREV_ISLEM: Record<string, string> = { tamamla: 'Tamamlandı yap', ertele: 'Ertele', sil: 'Sil' };
@@ -142,6 +143,9 @@ function istekYaz(i: any) {
     Array.isArray(i.ozellik_adlari) ? (i.ozellik_adlari.length ? `şart: ${i.ozellik_adlari.join(', ')}` : 'özellik şartı yok') : null,
     i.ozellik_haric_adlari?.length ? `istemiyor: ${i.ozellik_haric_adlari.join(', ')}` : null].filter(Boolean).join(' · ');
 }
+// Nöbetçi listesini yenile: Jarvis kartı onaylanınca (oneri_kapat, müşteri İptal, satış, ilan gizle → kartlar kapanır)
+const nobetDinleyiciler = new Set<() => void>();
+const nobetYenile = () => { nobetDinleyiciler.forEach(f => f()); };
 function tarihYaz(iso: string, saatli: boolean) {
   const d = new Date(iso);
   return d.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', weekday: 'short' })
@@ -523,6 +527,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
   async function kartKarar(kart: Kart, durum: 'onaylandi' | 'reddedildi', duzenlendi = false) {
     await supabase.from('jarvis_kartlar').update({ durum, duzenlendi, karar_at: new Date().toISOString() }).eq('id', kart.id);
+    if (durum === 'onaylandi') nobetYenile(); // onay Nöbetçi kartlarını kapatmış olabilir (oneri_kapat / DB tetikleyicileri)
   }
 
   async function onayla(kart: Kart) {
@@ -635,6 +640,11 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     if (kart.tur === 'ilan_red') {
       // Fiyat + emsal o anki haliyle sunucuda yazılır; K16 bu fiyatın altına inince hatırlatır
       const { error } = await supabase.rpc('ilan_red_kaydet', { p_musteri: kart.musteri_id, p_ilan: v.ilan_id, p_sebep: v.sebep ?? '' });
+      return error?.message ?? null;
+    }
+    if (kart.tur === 'oneri_kapat') {
+      // Aynı müşterinin cevapla gereksizleşen Nöbetçi kartı (istatistikte "atlandı" sayılmaz)
+      const { error } = await supabase.rpc('satis_oneri_karar', { p_id: v.oneri_id, p_durum: 'kapandi' });
       return error?.message ?? null;
     }
     if (kart.tur === 'satis_kaydet') {
@@ -777,6 +787,15 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         <Text style={styles.govde}>
           {kart.veri.islem === 'sil' ? 'Unut: ' : 'Hatırla: '}<Text style={{ fontWeight: '700' }}>“{kart.veri.metin}”</Text>
         </Text>
+      );
+    }
+    if (kart.tur === 'oneri_kapat') {
+      const v = kart.veri;
+      return (
+        <View>
+          <Text style={styles.govde}><Text style={{ fontWeight: '700' }}>{v.kural}</Text>{` · ${v.baslik}`}{v.tarih ? <Text style={styles.soluk}>{` · ${tarihYaz(v.tarih, false)}`}</Text> : null}</Text>
+          <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>Bu cevapla gereksiz kaldı; Nöbetçi listesinden kalkar.</Text>
+        </View>
       );
     }
     if (kart.tur === 'satis_kaydet') {
@@ -2087,6 +2106,10 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     setEtk(Object.fromEntries((mu ?? []).filter((x: any) => x.etiketler).map((x: any) => [x.id, String(x.etiketler).trim()])));
   }, []);
   useFocusEffect(useCallback(() => { yukle(); }, [yukle]));
+  useEffect(() => {
+    nobetDinleyiciler.add(yukle);
+    return () => { nobetDinleyiciler.delete(yukle); };
+  }, [yukle]);
   const jarvisYaz = async (o: any) => {
     const y = (jv[o.id] ?? '').trim();
     if (!y) return;
