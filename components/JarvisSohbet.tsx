@@ -1935,8 +1935,13 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const [ilanNo, setIlanNo] = useState<Record<string, string>>({});
   const [etk, setEtk] = useState<Record<string, string>>({});
   const [akis, setAkis] = useState<{ id: string; ad: string; odak: string[] } | null>(null);
-  const akisAc = (o: any) => setAkis({ id: o.musteri_id, ad: [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' '),
-    odak: [...((o.veri?.nolar ?? []) as string[]).map(n => ilanNo[n]).filter(Boolean), o.ilan_id].filter(Boolean) });
+  const [kartAcik, setKartAcik] = useState<string | null>(null);
+  const [kartGizli, setKartGizli] = useState(false);
+  const odakOf = (o: any): string[] => [...((o.veri?.nolar ?? []) as string[]).map(n => ilanNo[n]).filter(Boolean), o.ilan_id].filter(Boolean);
+  const akisAc = (o: any) => setAkis({ id: o.musteri_id, ad: [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' '), odak: odakOf(o) });
+  // Kart penceresinden: ilan → pencere gizlenir, ilan kapanınca geri gelir (iOS iki Modal açmaz); müşteri → pencere kapanır
+  const kartIlan = (id: string) => { setKartGizli(true); setTimeout(() => ilanAc(id, () => setKartGizli(false)), 350); };
+  const kartMusteri = (id: string) => { setKartAcik(null); setTimeout(() => musteriAc(id), 350); };
   const yukle = useCallback(async () => {
     const [{ data }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
@@ -1976,37 +1981,20 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     setListe(l => l.filter(x => x.id !== id));
     await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
   };
-  const pencere = <NobetKurallarModal acik={kuralAcik} kapat={() => { setKuralAcik(false); yukle(); }} />;
-  if (!liste.length) return (
-    <View>
-      <Text style={[styles.soluk, { fontSize: 12.5, textAlign: 'center' }]}>
-        🛡 Nöbetçi: şu an öneri yok · <Text style={styles.rkLink} onPress={() => setKuralAcik(true)}>Kurallar</Text>
-      </Text>
-      {pencere}
-    </View>
-  );
-  return (
-    <View style={[styles.rk, { borderColor: 'rgba(251,191,36,0.45)' }]}>
-      {pencere}
-      {akis && <BakisAkisi musteriId={akis.id} ad={akis.ad} etiket={etk[akis.id]} odak={akis.odak} ilanAc={ilanAc}
-        musteriAc={id => { setAkis(null); setTimeout(() => musteriAc(id), 350); }} kapat={() => setAkis(null)} />}
-      <View style={styles.rkBas}>
-        <Text style={{ fontSize: 14 }}>🛡</Text>
-        <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>NÖBETÇİ</Text>
-        <Text style={[styles.mono, styles.rkSayi]}>{liste.length}</Text>
-        <Text style={[styles.rkLink, { marginLeft: 'auto', fontSize: 12 }]} onPress={() => setKuralAcik(true)}>Kurallar</Text>
-      </View>
-      {liste.map(o => {
+  // Kart gövdesi: ana sayfada (tam=false) ve karta basınca açılan pencerede (tam=true, altta "Ne yapıyor?" yorumu)
+  const kart = (o: any, tam: boolean) => {
+    const iAc = tam ? kartIlan : (id: string) => ilanAc(id);
+    const mAc = tam ? kartMusteri : musteriAc;
         const t = metin[o.id] ?? o.taslak;
         const tel = String(o.musteriler?.telefon ?? '').replace(/\D/g, '').replace(/^0/, '');
         const kapak = o.ilanlar?.fotograflar?.[0];
         const kr = kurallar[kuralKod(o.kural)];
         const sistem = o.kural === 'SYS';
         return (
-          <View key={o.id} style={{ paddingTop: 10, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)', gap: 8 }}>
+          <View style={{ gap: 8 }}>
             <View style={{ flexDirection: 'row', gap: 10 }}>
               {kapak ? (
-                <Pressable onPress={() => o.ilan_id && ilanAc(o.ilan_id)}>
+                <Pressable onPress={() => o.ilan_id && iAc(o.ilan_id)}>
                   <R2Image source={kapak} style={{ width: 60, height: 46, borderRadius: 6 }} resizeMode="cover" size="sm" />
                 </Pressable>
               ) : null}
@@ -2016,12 +2004,12 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 </Text>
                 <Text style={[styles.govde, { fontSize: 14, fontWeight: '700' }]}>
                   {o.musteri_id && o.musteriler?.ad && !String(o.baslik).includes(o.musteriler.ad) ? <>
-                    <Text style={styles.rkLink} onPress={() => musteriAc(o.musteri_id)}>{etk[o.musteri_id] && etk[o.musteri_id] !== o.musteriler.ad ? `#${etk[o.musteri_id]} ` : ''}{o.musteriler.ad}</Text> · </> : null}
+                    <Text style={styles.rkLink} onPress={() => mAc(o.musteri_id)}>{etk[o.musteri_id] && etk[o.musteri_id] !== o.musteriler.ad ? `#${etk[o.musteri_id]} ` : ''}{o.musteriler.ad}</Text> · </> : null}
                   {nobetMetin(o.baslik, [...(o.musteri_id && o.musteriler?.ad ? [{ id: o.musteri_id, ad: o.musteriler.ad }] : []), ...(o.veri?.musteriler ?? [])],
-                    etk, ilanNo, musteriAc, ilanAc, styles.rkLink)}
+                    etk, ilanNo, mAc, iAc, styles.rkLink)}
                 </Text>
                 {!!o.gerekce && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>
-                  {nobetMetin(o.gerekce, o.veri?.musteriler, etk, ilanNo, musteriAc, ilanAc)}</Text>}
+                  {nobetMetin(o.gerekce, o.veri?.musteriler, etk, ilanNo, mAc, iAc)}</Text>}
                 {neden[o.id] && kr && (
                   <View style={{ marginTop: 6, padding: 8, borderRadius: 8, backgroundColor: 'rgba(56,189,248,0.08)', borderWidth: 1, borderColor: 'rgba(56,189,248,0.25)' }}>
                     <Text style={[styles.govde, { fontSize: 12 }]}><Text style={{ fontWeight: '700' }}>Kural {kr.kod} — {kr.ad}:</Text> {kr.aciklama}</Text>
@@ -2064,7 +2052,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                   <Text style={styles.satisBtnYazi}>✍️ Mesaj hazırla</Text>
                 </Pressable>
               )}
-              {!!o.musteri_id && !sistem && (
+              {!!o.musteri_id && !sistem && !tam && (
                 <Pressable onPress={() => akisAc(o)} style={styles.satisBtn}>
                   <Text style={styles.satisBtnYazi}>📊 Bakış akışı</Text>
                 </Pressable>
@@ -2078,9 +2066,53 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                 <Text style={styles.satisBtnYazi}>{sistem ? 'Tamam' : 'Atla'}</Text>
               </Pressable>
             </View>
+            {tam && !!o.musteri_id && !sistem && (
+              <View style={{ marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: J.cizgi }}>
+                <Text style={{ fontWeight: '800', fontSize: 13, color: '#7dd3fc', marginBottom: 6 }}>📊 Ne yapıyor?</Text>
+                <AkisIcerik musteriId={o.musteri_id} odak={odakOf(o)} ilanBas={kartIlan} />
+              </View>
+            )}
           </View>
         );
-      })}
+  };
+  const acikKart = kartAcik ? liste.find(x => x.id === kartAcik) : null;
+  const pencere = <NobetKurallarModal acik={kuralAcik} kapat={() => { setKuralAcik(false); yukle(); }} />;
+  if (!liste.length) return (
+    <View>
+      <Text style={[styles.soluk, { fontSize: 12.5, textAlign: 'center' }]}>
+        🛡 Nöbetçi: şu an öneri yok · <Text style={styles.rkLink} onPress={() => setKuralAcik(true)}>Kurallar</Text>
+      </Text>
+      {pencere}
+    </View>
+  );
+  return (
+    <View style={[styles.rk, { borderColor: 'rgba(251,191,36,0.45)' }]}>
+      {pencere}
+      {akis && <BakisAkisi musteriId={akis.id} ad={akis.ad} etiket={etk[akis.id]} odak={akis.odak} ilanAc={ilanAc}
+        musteriAc={id => { setAkis(null); setTimeout(() => musteriAc(id), 350); }} kapat={() => setAkis(null)} />}
+      <View style={styles.rkBas}>
+        <Text style={{ fontSize: 14 }}>🛡</Text>
+        <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>NÖBETÇİ</Text>
+        <Text style={[styles.mono, styles.rkSayi]}>{liste.length}</Text>
+        <Text style={[styles.rkLink, { marginLeft: 'auto', fontSize: 12 }]} onPress={() => setKuralAcik(true)}>Kurallar</Text>
+      </View>
+      <Modal visible={!!acikKart && !kartGizli} transparent animationType="fade" onRequestClose={() => setKartAcik(null)}>
+        <Pressable style={styles.perde} onPress={() => setKartAcik(null)}>
+          <Pressable style={styles.popup} onPress={() => {}}>
+            <View style={styles.popupUst}>
+              <Text style={[styles.soluk, { flex: 1, fontSize: 12 }]}>{acikKart ? new Date(acikKart.created_at).toLocaleString('tr-TR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''}</Text>
+              <Pressable onPress={() => setKartAcik(null)} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
+            </View>
+            <ScrollView contentContainerStyle={{ padding: 14 }} keyboardShouldPersistTaps="handled">{acikKart ? kart(acikKart, true) : null}</ScrollView>
+          </Pressable>
+        </Pressable>
+      </Modal>
+      {liste.map(o => (
+        <Pressable key={o.id} onPress={() => setKartAcik(o.id)}
+          style={{ paddingTop: 10, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)' }}>
+          {kart(o, false)}
+        </Pressable>
+      ))}
     </View>
   );
 }
@@ -2184,13 +2216,11 @@ function akisSonuc(odak: AkisOdak[], no: (id: string) => string) {
   return t + ' Ara, bu ilanı konuş.';
 }
 // App: ilana basınca bu pencere gizlenir (iOS iki Modal'ı üst üste açmaz), ilan penceresi kapanınca geri gelir (ilanAc donus).
-function BakisAkisi({ musteriId, ad, etiket, odak: odakIds, ilanAc, musteriAc, kapat }: {
-  musteriId: string; ad: string; etiket?: string; odak: string[]; ilanAc: (id: string, donus?: () => void) => void; musteriAc: (id: string) => void; kapat: () => void;
-}) {
+// Yorum gövdesi: "📊 Bakış akışı" penceresinde ve kart penceresinde (tam hali). ilanBas: içinde bulunduğu Modal'ı gizleyip ilanı açar.
+function AkisIcerik({ musteriId, odak: odakIds, ilanBas }: { musteriId: string; odak: string[]; ilanBas: (id: string) => void }) {
   const [g, setG] = useState<ReturnType<typeof akisGrupla> | null>(null);
   const [il, setIl] = useState<Record<string, any>>({});
   const [tum, setTum] = useState(false);
-  const [gizli, setGizli] = useState(false);
   useEffect(() => {
     (async () => {
       const { data } = await supabase.rpc('get_musteri_oturumlari', { p_musteri_id: musteriId });
@@ -2205,20 +2235,11 @@ function BakisAkisi({ musteriId, ad, etiket, odak: odakIds, ilanAc, musteriAc, k
   }, [musteriId]);
   const y = g ? akisYorumu(g.bakis, g.ziyaret, odakIds) : null;
   const no = (id: string) => il[id]?.portfoy_no ?? '?';
-  const kim = `${etiket && etiket !== ad ? `#${etiket} ` : ''}${ad || 'Müşteri'}`;
-  const ilanBas = (id: string) => { setGizli(true); setTimeout(() => ilanAc(id, () => setGizli(false)), 350); };
   const foto = (id: string, w: number, h: number) => il[id]?.fotograflar?.[0]
     ? <R2Image source={il[id].fotograflar[0]} style={{ width: w, height: h, borderRadius: 6 }} resizeMode="cover" size="sm" />
     : <View style={{ width: w, height: h, borderRadius: 6, backgroundColor: 'rgba(255,255,255,0.05)', alignItems: 'center', justifyContent: 'center' }}><Text>🏠</Text></View>;
   return (
-    <Modal visible={!gizli} transparent animationType="fade" onRequestClose={kapat}>
-      <Pressable style={styles.perde} onPress={kapat}>
-        <Pressable style={styles.popup} onPress={() => {}}>
-          <View style={styles.popupUst}>
-            <Text style={[styles.govde, { flex: 1, fontSize: 16, fontWeight: '800' }]}>📊 <Text style={styles.rkLink} onPress={() => musteriAc(musteriId)}>{kim}</Text> ne yapıyor?</Text>
-            <Pressable onPress={kapat} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
-          </View>
-          <ScrollView contentContainerStyle={{ padding: 14 }}>
+    <View>
             {!g && <Text style={styles.soluk}>Yükleniyor…</Text>}
             {g && !y && <Text style={styles.soluk}>Son 14 günde ilan bakışı yok.</Text>}
             {y && <>
@@ -2258,6 +2279,26 @@ function BakisAkisi({ musteriId, ad, etiket, odak: odakIds, ilanAc, musteriAc, k
                 </View>
               ))}
             </>}
+    </View>
+  );
+}
+
+function BakisAkisi({ musteriId, ad, etiket, odak, ilanAc, musteriAc, kapat }: {
+  musteriId: string; ad: string; etiket?: string; odak: string[]; ilanAc: (id: string, donus?: () => void) => void; musteriAc: (id: string) => void; kapat: () => void;
+}) {
+  const [gizli, setGizli] = useState(false);
+  const kim = `${etiket && etiket !== ad ? `#${etiket} ` : ''}${ad || 'Müşteri'}`;
+  const ilanBas = (id: string) => { setGizli(true); setTimeout(() => ilanAc(id, () => setGizli(false)), 350); };
+  return (
+    <Modal visible={!gizli} transparent animationType="fade" onRequestClose={kapat}>
+      <Pressable style={styles.perde} onPress={kapat}>
+        <Pressable style={styles.popup} onPress={() => {}}>
+          <View style={styles.popupUst}>
+            <Text style={[styles.govde, { flex: 1, fontSize: 16, fontWeight: '800' }]}>📊 <Text style={styles.rkLink} onPress={() => musteriAc(musteriId)}>{kim}</Text> ne yapıyor?</Text>
+            <Pressable onPress={kapat} hitSlop={8}><Text style={[styles.soluk, { fontSize: 20 }]}>✕</Text></Pressable>
+          </View>
+          <ScrollView contentContainerStyle={{ padding: 14 }}>
+            <AkisIcerik musteriId={musteriId} odak={odak} ilanBas={ilanBas} />
           </ScrollView>
         </Pressable>
       </Pressable>
