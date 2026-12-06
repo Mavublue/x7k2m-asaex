@@ -82,7 +82,7 @@ function baslikUret(metin: string) {
 }
 
 type KartTur = 'not' | 'gorev' | 'ilan_gonder' | 'soru' | 'gorev_guncelle' | 'musteri_durum' | 'ilan_durum'
-  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red' | 'ilan_gizle' | 'satis_kaydet' | 'oneri_kapat';
+  | 'ilan_fiyat' | 'link_uzat' | 'musteri_ekle' | 'musteri_istek' | 'hafiza' | 'ilan_goster' | 'gelistirme' | 'bildirim_okundu' | 'kural_kapat' | 'ilan_red' | 'ilan_gizle' | 'satis_kaydet' | 'oneri_kapat' | 'kod_aktar';
 type Kart = {
   id: string; tur: KartTur; musteri_id: string | null;
   veri: any; durum: 'bekliyor' | 'onaylandi' | 'reddedildi'; duzenlendi: boolean;
@@ -103,7 +103,7 @@ const ROZET: Record<KartTur, string> = {
   not: '📝 Not', gorev: '📋 Görev', ilan_gonder: '🏠 İlan gönder', soru: '❓ Soru',
   gorev_guncelle: '📋 Görev', musteri_durum: '👤 Müşteri durumu', ilan_durum: '🏠 İlan durumu',
   ilan_fiyat: '💰 İlan fiyatı', link_uzat: '🔗 Link süresi', musteri_ekle: '👤 Yeni müşteri', musteri_istek: '🎯 Müşteri isteği',
-  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor', ilan_gizle: '🙈 Müşteriden gizle', satis_kaydet: '💰 Satış', oneri_kapat: '🛡 Kartı kapat',
+  hafiza: '🧠 Hafıza', ilan_goster: '🏠 Uygun ilanlar', gelistirme: '🛠 Geliştirme notu', bildirim_okundu: '🔔 Bildirimler', kural_kapat: '⏸ Kural', ilan_red: '🚫 İstemiyor', ilan_gizle: '🙈 Müşteriden gizle', satis_kaydet: '💰 Satış', oneri_kapat: '🛡 Kartı kapat', kod_aktar: '🛠 Kod Modu',
 };
 // Kart başlığı = ne yapacağı (fiil). Toplu onay: tek dokunuşla kaydedilen türler (form/soru/ilan listesi hariç)
 function kartBaslik(kart: Kart) {
@@ -125,6 +125,7 @@ function kartBaslik(kart: Kart) {
     case 'ilan_red': return '🚫 İlanı "istemiyor" olarak işaretle';
     case 'ilan_gizle': return v.gizle ? '🙈 İlanı müşterilerden gizle' : '👁 İlanı müşterilere aç';
     case 'satis_kaydet': return '💰 Satış fiyatını kaydet';
+    case 'kod_aktar': return "🛠 Kod Modu'na aktar";
     case 'oneri_kapat': return `🛡 ${v.kural} kartını kapat`;
     default: return ROZET[kart.tur];
   }
@@ -652,6 +653,14 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
       const { error } = await supabase.rpc('ilan_satis_kaydet', { p_ilan: v.ilan_id, p_musteri: kart.musteri_id, p_fiyat: v.fiyat, p_asama: v.asama ?? 'kapora', p_aciklama: '' });
       return error?.message ?? null;
     }
+    if (kart.tur === 'kod_aktar') {
+      // Haiku Jarvis'in çözemediği iş → Kod Modu'na (Sonnet, VPS) özetle aktar; planı yazıp onay bekler
+      const a = await kodAnahtari();
+      const { error } = await supabase.rpc('kod_istek_ekle', { p_anahtar: a, p_metin: `[Haiku Jarvis'ten aktarıldı] ${String(v.ozet)}`.slice(0, 7800), p_yeni_konu: true });
+      if (error) return error.message;
+      setKodAcik(true);
+      return null;
+    }
     if (kart.tur === 'kural_kapat') {
       const { data: { session } } = await supabase.auth.getSession();
       if (!session) return 'oturum yok';
@@ -825,6 +834,15 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
           <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>
             {`Bu ilan ona önerilmez. Fiyatı ${v.fiyat != null ? fiyatYaz(v.fiyat) : 'bugünkü fiyatın'} altına inerse ya da benzerlerinin en ucuzu olursa Nöbetçi (K16) hatırlatır.`}
           </Text>
+        </View>
+      );
+    }
+    if (kart.tur === 'kod_aktar') {
+      return (
+        <View>
+          <Text style={[styles.govde, { fontWeight: '700' }]}>Bunu ben yapamıyorum, Kod Modu yapabilir.</Text>
+          <Text style={[styles.govde, { marginTop: 3 }]}>{kart.veri.ozet}</Text>
+          <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>Aktarınca Kod Modu açılır; önce planı yazar, sen onaylayınca yapar.</Text>
         </View>
       );
     }
@@ -1070,7 +1088,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                             {kart.durum === 'bekliyor' && kart.tur !== 'soru' && kart.tur !== 'ilan_goster' && (
                               <View style={{ flexDirection: 'row', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                                 <Pressable disabled={mesgul === kart.id} onPress={() => onayla(kart)} style={[styles.btn, { backgroundColor: '#34d399', borderColor: '#34d399' }]}>
-                                  <Text style={[styles.btnYazi, { color: '#03121a' }]}>{kart.tur === 'ilan_gonder' ? 'Gönder…' : FORM_KART.includes(kart.tur) ? 'Formu aç…' : kart.tur === 'gelistirme' ? 'Not al' : 'Onayla'}</Text>
+                                  <Text style={[styles.btnYazi, { color: '#03121a' }]}>{kart.tur === 'ilan_gonder' ? 'Gönder…' : FORM_KART.includes(kart.tur) ? 'Formu aç…' : kart.tur === 'kod_aktar' ? "Kod Modu'na aktar" : kart.tur === 'gelistirme' ? 'Not al' : 'Onayla'}</Text>
                                 </Pressable>
                                 {(kart.tur === 'not' || kart.tur === 'gorev') && !duzenle[kart.id] && (
                                   <Pressable disabled={mesgul === kart.id} style={[styles.btn, { borderColor: J.mavi }]}
