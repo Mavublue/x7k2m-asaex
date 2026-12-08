@@ -6,6 +6,7 @@ import { Colors } from '../constants/theme';
 
 type M = { id: string; ad: string | null; soyad: string | null; telefon: string | null; etiketler: string | null; durum: string | null };
 type Oturum = { paket_token: string | null; ilan_id: string | null; device_id: string | null; baslama_at: string; son_aktif_at: string };
+type Bakan = { musteri_id: string; ad: string | null; soyad: string | null; etiketler: string | null; toplam_sn: number; acilis: number; son_bakis: string | null; kart_sn: number };
 type Paylasim = { paylasildigi_tarih: string; paket_token: string | null };
 type Kart = { paket_token: string; ilan_id: string; device_id: string | null; toplam_sure_sn: number };
 
@@ -31,6 +32,8 @@ export default function IlanIstatistik({ ilanId, visible, onClose }: { ilanId: s
   const [tumOturum, setTumOturum] = useState<Oturum[]>([]);
   const [tumKart, setTumKart] = useState<Kart[]>([]);
   const [paylasimlar, setPaylasimlar] = useState<Paylasim[]>([]);
+  const [bakanlar, setBakanlar] = useState<Bakan[] | null>(null);
+  const [siralama, setSiralama] = useState<'cok' | 'az' | 'son'>('cok');
   const [hata, setHata] = useState('');
 
   useEffect(() => {
@@ -38,6 +41,20 @@ export default function IlanIstatistik({ ilanId, visible, onClose }: { ilanId: s
     supabase.from('musteriler').select('id, ad, soyad, telefon, etiketler, durum').order('ad')
       .then(({ data }) => { if (data) setMusteriler(musteriSirala(data as M[])); });
   }, [acik, musteriler.length]);
+
+  useEffect(() => {
+    if (!acik) return;
+    supabase.rpc('get_ilan_bakanlar', { p_ilan_id: ilanId }).then(({ data }) => setBakanlar((data ?? []) as Bakan[]));
+  }, [acik, ilanId]);
+
+  const bakanSirali = useMemo(() => {
+    const l = [...(bakanlar ?? [])];
+    const t = (b: Bakan) => b.toplam_sn + b.kart_sn;
+    if (siralama === 'cok') l.sort((a, b) => t(b) - t(a));
+    else if (siralama === 'az') l.sort((a, b) => t(a) - t(b));
+    else l.sort((a, b) => (b.son_bakis ?? '').localeCompare(a.son_bakis ?? ''));
+    return l;
+  }, [bakanlar, siralama]);
 
   async function sec(m: M) {
     setSecili(m); setAra(''); setYukleniyor(true); setHata('');
@@ -96,7 +113,7 @@ export default function IlanIstatistik({ ilanId, visible, onClose }: { ilanId: s
             </View>
           ) : (
             <View>
-              <TextInput value={ara} onChangeText={setAra} placeholder="Müşteri ara (ad, #etiket, telefon)…" placeholderTextColor={Colors.outline} style={s.input} />
+              <TextInput value={ara} onChangeText={setAra} placeholder="Başka müşteri ara (ad, #etiket, telefon)…" placeholderTextColor={Colors.outline} style={s.input} />
               {sonuclar.map(m => (
                 <TouchableOpacity key={m.id} onPress={() => sec(m)} style={s.satir}>
                   <Text style={{ fontSize: 14, color: Colors.onSurface }}>
@@ -105,6 +122,32 @@ export default function IlanIstatistik({ ilanId, visible, onClose }: { ilanId: s
                 </TouchableOpacity>
               ))}
               {ara.trim() !== '' && sonuclar.length === 0 && <Text style={s.soluk}>Müşteri bulunamadı</Text>}
+              {ara.trim() === '' && (bakanlar === null ? (
+                <Text style={s.soluk}>Yükleniyor…</Text>
+              ) : bakanlar.length === 0 ? (
+                <Text style={s.soluk}>Bu ilana henüz kimse bakmamış.</Text>
+              ) : (
+                <View style={{ marginTop: 12 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
+                    <Text style={{ fontWeight: '700', fontSize: 14, color: Colors.onSurface }}>👁 Bakanlar ({bakanlar.length})</Text>
+                    {([['cok', 'En çok'], ['az', 'En az'], ['son', 'Son bakan']] as const).map(([k, l]) => (
+                      <TouchableOpacity key={k} onPress={() => setSiralama(k)} style={{ borderRadius: 9999, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: siralama === k ? Colors.primary : Colors.surfaceContainerHigh }}>
+                        <Text style={{ fontSize: 12, color: Colors.onSurface }}>{l}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                  {bakanSirali.map(b => (
+                    <TouchableOpacity key={b.musteri_id} onPress={() => sec({ id: b.musteri_id, ad: b.ad, soyad: b.soyad, etiketler: b.etiketler, telefon: null, durum: null })} style={s.satir}>
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{b.etiketler ? `#${b.etiketler.trim()} ` : ''}{[b.ad, b.soyad].filter(Boolean).join(' ')}</Text>
+                      <Text style={s.soluk}>
+                        {b.acilis > 0 ? `👁 ${sureYaz(b.toplam_sn)} · ${b.acilis} kez` : '👀 sadece listede gördü'}
+                        {b.kart_sn > 0 && b.acilis > 0 ? ` · listede ${sureYaz(b.kart_sn)}` : b.kart_sn > 0 ? ` (${sureYaz(b.kart_sn)})` : ''}
+                        {b.son_bakis ? ` · ${tarihSaat(b.son_bakis)}` : ''}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ))}
             </View>
           )}
           {secili && yukleniyor && <Text style={s.soluk}>Yükleniyor…</Text>}
