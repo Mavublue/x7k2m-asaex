@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, TextInput, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, TextInput, StyleSheet, Modal, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
 import { supabase } from '../lib/supabase';
 import { musteriSirala } from '../lib/musteriSirala';
 import { Colors } from '../constants/theme';
 
 type M = { id: string; ad: string | null; soyad: string | null; telefon: string | null; etiketler: string | null; durum: string | null };
 type Oturum = { paket_token: string | null; ilan_id: string | null; device_id: string | null; baslama_at: string; son_aktif_at: string };
-type Kart = { ilan_id: string; device_id: string | null; toplam_sure_sn: number };
+type Paylasim = { paylasildigi_tarih: string; paket_token: string | null };
+type Kart = { paket_token: string; ilan_id: string; device_id: string | null; toplam_sure_sn: number };
 
 function sureYaz(sn: number): string {
   if (sn < 60) return `${sn} sn`;
@@ -19,14 +20,17 @@ function tarihSaat(iso: string): string {
 const norm = (s: string) => s.toLocaleLowerCase('tr').replace(/[\s()+-]/g, '');
 const mAd = (m: M) => `${m.etiketler ? `#${m.etiketler.trim()} ` : ''}${[m.ad, m.soyad].filter(Boolean).join(' ')}`;
 
-export default function IlanIstatistik({ ilanId }: { ilanId: string }) {
-  const [acik, setAcik] = useState(false);
+export default function IlanIstatistik({ ilanId, visible, onClose }: { ilanId: string; visible: boolean; onClose: () => void }) {
+  const acik = visible;
   const [musteriler, setMusteriler] = useState<M[]>([]);
   const [ara, setAra] = useState('');
   const [secili, setSecili] = useState<M | null>(null);
   const [yukleniyor, setYukleniyor] = useState(false);
   const [oturumlar, setOturumlar] = useState<Oturum[]>([]);
   const [kartlar, setKartlar] = useState<Kart[]>([]);
+  const [tumOturum, setTumOturum] = useState<Oturum[]>([]);
+  const [tumKart, setTumKart] = useState<Kart[]>([]);
+  const [paylasimlar, setPaylasimlar] = useState<Paylasim[]>([]);
   const [hata, setHata] = useState('');
 
   useEffect(() => {
@@ -37,13 +41,17 @@ export default function IlanIstatistik({ ilanId }: { ilanId: string }) {
 
   async function sec(m: M) {
     setSecili(m); setAra(''); setYukleniyor(true); setHata('');
-    const [o, k] = await Promise.all([
+    const [o, k, g] = await Promise.all([
       supabase.rpc('get_musteri_oturumlari', { p_musteri_id: m.id }),
       supabase.rpc('get_musteri_kart_gorunumleri', { p_musteri_id: m.id }),
+      supabase.from('musteri_paylasim_gecmisi').select('paylasildigi_tarih, paket_token').eq('musteri_id', m.id).eq('ilan_id', ilanId).order('paylasildigi_tarih', { ascending: false }),
     ]);
     if (o.error || k.error) setHata((o.error ?? k.error)!.message);
-    setOturumlar(((o.data ?? []) as Oturum[]).filter(x => x.ilan_id === ilanId));
-    setKartlar(((k.data ?? []) as Kart[]).filter(x => x.ilan_id === ilanId));
+    const to = (o.data ?? []) as Oturum[], tk = (k.data ?? []) as Kart[];
+    setTumOturum(to); setTumKart(tk);
+    setOturumlar(to.filter(x => x.ilan_id === ilanId));
+    setKartlar(tk.filter(x => x.ilan_id === ilanId));
+    setPaylasimlar((g.data ?? []) as Paylasim[]);
     setYukleniyor(false);
   }
 
@@ -66,18 +74,23 @@ export default function IlanIstatistik({ ilanId }: { ilanId: string }) {
   const son = oturumlar.length ? oturumlar.reduce((a, b) => (a.baslama_at > b.baslama_at ? a : b)).baslama_at : null;
 
   return (
-    <View style={{ marginBottom: 24 }}>
-      <TouchableOpacity onPress={() => setAcik(a => !a)} style={{ flexDirection: 'row', alignItems: 'center' }}>
-        <Text style={s.title}>📊 İstatistikler</Text>
-        <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginLeft: 6, flex: 1 }}>müşteri bu ilana baktı mı?</Text>
-        <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{acik ? '▲' : '▼'}</Text>
-      </TouchableOpacity>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+        <View style={{ flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.5)' }}>
+          <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} />
+          <View style={{ backgroundColor: Colors.surfaceContainerLow, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, maxHeight: '85%' }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
+              <Text style={s.title}>📊 İstatistikler</Text>
+              <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginLeft: 6, flex: 1 }}>müşteri bu ilana baktı mı?</Text>
+              <TouchableOpacity onPress={onClose} hitSlop={10}><Text style={{ fontSize: 20, color: Colors.onSurfaceVariant }}>✕</Text></TouchableOpacity>
+            </View>
+            <ScrollView keyboardShouldPersistTaps="handled">
       {acik && (
         <View style={{ marginTop: 12 }}>
           {secili ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <Text style={{ fontWeight: '700', fontSize: 15, color: Colors.onSurface, flexShrink: 1 }}>{mAd(secili)}</Text>
-              <TouchableOpacity onPress={() => { setSecili(null); setOturumlar([]); setKartlar([]); }} style={s.degistir}>
+              <TouchableOpacity onPress={() => { setSecili(null); setOturumlar([]); setKartlar([]); setPaylasimlar([]); setTumOturum([]); setTumKart([]); }} style={s.degistir}>
                 <Text style={{ fontSize: 12, color: Colors.onSurface }}>Değiştir</Text>
               </TouchableOpacity>
             </View>
@@ -96,6 +109,23 @@ export default function IlanIstatistik({ ilanId }: { ilanId: string }) {
           )}
           {secili && yukleniyor && <Text style={s.soluk}>Yükleniyor…</Text>}
           {secili && !yukleniyor && !!hata && <Text style={{ fontSize: 13, color: Colors.error }}>Hata: {hata}</Text>}
+          {secili && !yukleniyor && !hata && paylasimlar.map((p, i) => {
+            const pt = p.paket_token;
+            const ilanActi = oturumlar.filter(o => (pt ? o.paket_token === pt : !o.paket_token));
+            const listeActi = pt ? tumOturum.some(o => o.paket_token === pt && !o.ilan_id) : false;
+            const kSn = pt ? tumKart.filter(k => k.paket_token === pt && k.ilan_id === ilanId).reduce((t, k) => t + k.toplam_sure_sn, 0) : 0;
+            const sn = ilanActi.reduce((t, o) => t + oturumSn(o), 0);
+            let durum = '⛔ Linki hiç açmadı', renk = Colors.error;
+            if (ilanActi.length) { durum = `✅ İlanı açtı · ${sureYaz(sn)}`; renk = '#4ade80'; }
+            else if (pt && kSn > 0) { durum = `👀 Listede kartı gördü (${sureYaz(kSn)}), ilana tıklamadı`; renk = '#fbbf24'; }
+            else if (pt && listeActi) { durum = '📭 Listeyi açtı ama bu ilanı görmedi'; renk = '#fbbf24'; }
+            return (
+              <View key={i} style={{ backgroundColor: Colors.surfaceContainer, borderRadius: 8, padding: 10, marginBottom: 8 }}>
+                <Text style={s.soluk}>{pt ? '📋 Liste olarak' : '🔗 Tek ilan olarak'} gönderildi · {tarihSaat(p.paylasildigi_tarih)}</Text>
+                <Text style={{ color: renk, fontWeight: '600', fontSize: 13, marginTop: 2 }}>{durum}</Text>
+              </View>
+            );
+          })}
           {secili && !yukleniyor && !hata && (bakti ? (
             <View style={{ gap: 6 }}>
               <Text style={{ fontWeight: '700', fontSize: 14, color: '#4ade80' }}>
@@ -112,7 +142,11 @@ export default function IlanIstatistik({ ilanId }: { ilanId: string }) {
           ))}
         </View>
       )}
-    </View>
+            </ScrollView>
+          </View>
+        </View>
+      </KeyboardAvoidingView>
+    </Modal>
   );
 }
 

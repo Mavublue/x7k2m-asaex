@@ -288,6 +288,7 @@ export default function IlanDetayScreen() {
   const [ozellikAdlari, setOzellikAdlari] = useState<string[]>([]);
   const [satildiModal, setSatildiModal] = useState(false);
   const [kolajModal, setKolajModal] = useState(false);
+  const [istatModal, setIstatModal] = useState(false);
   const [jarvisAcik, setJarvisAcik] = useState(false);
   const [filigranModal, setFiligranModal] = useState(false);
   const [filigranAktif, setFiligranAktif] = useState(false); // bu ilanda filigran işi sürüyor mu → Düzenle kilidi
@@ -986,9 +987,6 @@ export default function IlanDetayScreen() {
             </View>
           )}
 
-          {/* 📊 İstatistikler: seçilen müşteri bu ilana baktı mı */}
-          {!musteriGorunum && <IlanIstatistik ilanId={ilan.id} />}
-
           {/* Detaylar */}
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Detaylar</Text>
@@ -1206,6 +1204,10 @@ export default function IlanDetayScreen() {
             <View style={styles.menuSep} />
             <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuModal(false); setKolajModal(true); }}>
               <Text style={styles.menuItemText}>🖼  Kolaj</Text>
+            </TouchableOpacity>
+            <View style={styles.menuSep} />
+            <TouchableOpacity style={styles.menuItem} onPress={() => { setMenuModal(false); setIstatModal(true); }}>
+              <Text style={styles.menuItemText}>📊  İstatistikler</Text>
             </TouchableOpacity>
 
             {watermarkYetkili(userEmail) && fotograflar.length > 0 && (
@@ -1550,6 +1552,8 @@ export default function IlanDetayScreen() {
           onClose={() => setKolajModal(false)}
         />
       )}
+
+      {istatModal && <IlanIstatistik ilanId={ilan.id} visible={istatModal} onClose={() => setIstatModal(false)} />}
 
       {/* 🤖 Jarvis: bu ilan hakkında sohbet (ortak bileşen, ilan modu) */}
       <Modal visible={jarvisAcik} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setJarvisAcik(false)}>
