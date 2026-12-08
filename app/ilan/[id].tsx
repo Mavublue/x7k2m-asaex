@@ -24,6 +24,7 @@ import { cacheGet, cacheSet } from '../../lib/cache';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 import R2Image from '../../components/R2Image';
 import YoutubeVideo from '../../components/YoutubeVideo';
+import IlanIstatistik from '../../components/IlanIstatistik';
 import SatildiAfisModal from '../../components/SatildiAfisModal';
 import KolajModal from '../../components/KolajModal';
 import JarvisSohbet from '../../components/JarvisSohbet';
@@ -984,6 +985,9 @@ export default function IlanDetayScreen() {
               })}
             </View>
           )}
+
+          {/* 📊 İstatistikler: seçilen müşteri bu ilana baktı mı */}
+          {!musteriGorunum && <IlanIstatistik ilanId={ilan.id} />}
 
           {/* Detaylar */}
           <View style={styles.section}>
