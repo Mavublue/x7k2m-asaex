@@ -11,6 +11,7 @@ import R2Image, { prefetchR2 } from '../../../components/R2Image';
 import FotoGridSortable from '../../../components/FotoGridSortable';
 import { router, useLocalSearchParams } from 'expo-router';
 import SiteAdiAlani, { useSiteAdi } from '../../../components/SiteAdiAlani';
+import IptalSebepAlani, { useIptalSebep } from '../../../components/IptalSebepAlani';
 import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { WebView } from '../../../lib/webview';
@@ -84,6 +85,7 @@ function formatFiyat(val: string) {
 export default function IlanDuzenleScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const site = useSiteAdi(id);
+  const iptal = useIptalSebep(id);
   const [veriYuklendi, setVeriYuklendi] = useState(false);
 
   const [portfoyNo, setPortfoyNo] = useState('');
@@ -449,6 +451,7 @@ export default function IlanDuzenleScreen() {
     const silinenler = orijinalFotograflar.filter(k => !fotograflar.includes(k) && !gizliFotograflar.includes(k));
     await Promise.all(silinenler.map(key => deleteFile(key).catch(e => console.error('silme hatası:', key, e))));
     await site.kaydet();
+    if (durum === 'İptal') await iptal.kaydet();
     await supabase.from('ilan_ozellikler').delete().eq('ilan_id', id);
     if (secilenOzellikler.length) {
       const uniqueIds = [...new Set(secilenOzellikler)];
@@ -491,6 +494,7 @@ export default function IlanDuzenleScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+            {durum === 'İptal' && <IptalSebepAlani s={iptal} inputStyle={styles.input} />}
           </FormGroup>
 
           {/* Fotoğraflar */}

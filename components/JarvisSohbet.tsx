@@ -650,7 +650,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     }
     if (kart.tur === 'satis_kaydet') {
       // Satış kaydı (pazarlık payı / emsal satış için). İlan fiyatı o anki haliyle sunucuda yazılır.
-      const { error } = await supabase.rpc('ilan_satis_kaydet', { p_ilan: v.ilan_id, p_musteri: kart.musteri_id, p_fiyat: v.fiyat, p_asama: v.asama ?? 'kapora', p_aciklama: '' });
+      const { error } = await supabase.rpc('ilan_satis_kaydet', { p_ilan: v.ilan_id, p_musteri: kart.musteri_id, p_fiyat: v.fiyat, p_aciklama: '' });
       return error?.message ?? null;
     }
     if (kart.tur === 'kod_aktar') {
@@ -809,15 +809,14 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     }
     if (kart.tur === 'satis_kaydet') {
       const v = kart.veri;
-      const ASAMA: Record<string, string> = { anlasma: 'Fiyatta anlaşıldı', kapora: 'Kapora', tapu: 'Tapu / satıldı' };
       return (
         <View>
           {ilanlar[v.ilan_id] ? ilanSatir(v.ilan_id) : <Text style={styles.soluk}>#{v.portfoy_no} · {v.baslik} · {v.oda ?? ''} · {v.yer}</Text>}
           <Text style={[styles.govde, { marginTop: 4 }]}>
             <Text style={styles.soluk}>{v.ilan_fiyati != null ? fiyatYaz(v.ilan_fiyati) : '—'}</Text>{' → '}<Text style={{ fontWeight: '700' }}>{fiyatYaz(v.fiyat)}</Text>
-            <Text style={styles.soluk}>{(v.pazarlik != null ? ` · %${String(v.pazarlik).replace('.', ',')} pazarlık` : '') + ` · ${ASAMA[v.asama] ?? v.asama}`}</Text>
+            <Text style={styles.soluk}>{v.pazarlik != null ? ` · %${String(v.pazarlik).replace('.', ',')} pazarlık` : ''}</Text>
           </Text>
-          {v.onceki_fiyat != null && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{`Zaten kayıtlı (${fiyatYaz(v.onceki_fiyat)}, ${ASAMA[v.onceki_asama] ?? v.onceki_asama}) → güncellenir.`}</Text>}
+          {v.onceki_fiyat != null && <Text style={[styles.soluk, { fontSize: 12, marginTop: 2 }]}>{`Zaten kayıtlı (${fiyatYaz(v.onceki_fiyat)}) → güncellenir.`}</Text>}
           <Text style={[styles.soluk, { fontSize: 12, marginTop: 3 }]}>Sadece sende kalır; Jarvis pazarlık payı ve emsal satış için kullanır.</Text>
         </View>
       );
