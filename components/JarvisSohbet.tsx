@@ -11,6 +11,8 @@ import * as Clipboard from 'expo-clipboard';
 import * as SecureStore from 'expo-secure-store';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { SEBEPLER, ZAMANLAR } from './IptalSebepAlani';
+import { iptalSebepKaydetHepsi, type IptalSecim } from './IptalSebepModal';
 import R2Image from './R2Image';
 import IlanHaritaModal, { eksikIlanlar, HARITA_ALAN, type HaritaIlan, type EksikTur } from './IlanHaritaModal';
 type HaritaAc = { baslik: string; yukle: () => Promise<HaritaIlan[]>; canli?: boolean; eksik?: EksikTur };
@@ -192,6 +194,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   const [gonderiyor, setGonderiyor] = useState(false);
   const [kodAcik, setKodAcik] = useState(false);   // 🛠 Kod modu (sadece kayıtlı telefon)
   const [duzenle, setDuzenle] = useState<Record<string, any>>({});
+  const [iptalSecim, setIptalSecim] = useState<Record<string, { sebep?: string; zaman?: string; fiyat?: string }>>({}); // ilan_durum İptal kartı: neden iptal
   const [mesgul, setMesgul] = useState<string | null>(null);
   const [yuklendi, setYuklendi] = useState(false);
   const [popup, setPopup] = useState<any | null>(null);
@@ -606,7 +609,16 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     }
     if (kart.tur === 'ilan_durum' || kart.tur === 'ilan_fiyat') {
       const alan = kart.tur === 'ilan_durum' ? { durum: v.durum } : { fiyat: v.fiyat };
+      let iptal: IptalSecim | null = null;
+      if (kart.tur === 'ilan_durum' && v.durum === 'İptal') {
+        const c = iptalSecim[kart.id];
+        const sebep = c?.sebep ?? v.iptal_sebep;
+        if (!sebep) return 'önce neden iptal edildiğini seç (Satıldı / Satıştan kaldırıldı / Bilmiyorum)';
+        const fiyatTxt = c?.fiyat ?? (v.iptal_fiyat ? String(v.iptal_fiyat) : '');
+        iptal = { sebep, zaman: c?.zaman ?? v.iptal_zaman ?? null, fiyat: fiyatTxt ? parseFloat(fiyatTxt.replace(/\./g, '')) : null };
+      }
       const { error } = await supabase.from('ilanlar').update(alan).eq('id', v.ilan_id);
+      if (!error && iptal) await iptalSebepKaydetHepsi({ [v.ilan_id]: iptal });
       return error?.message ?? null;
     }
     if (kart.tur === 'ilan_gizle') {
@@ -748,6 +760,37 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
             {kart.tur === 'ilan_durum' ? `${v.eski_durum ?? '—'} → ` : `${fiyatYaz(v.eski_fiyat)} → `}
             <Text style={{ fontWeight: '700' }}>{kart.tur === 'ilan_durum' ? v.durum : fiyatYaz(v.fiyat)}</Text>
           </Text>
+          {kart.tur === 'ilan_durum' && v.durum === 'İptal' && (() => {
+            const c = iptalSecim[kart.id] ?? {};
+            const sebep = c.sebep ?? v.iptal_sebep;
+            const zaman = c.zaman ?? v.iptal_zaman;
+            const fiyat = c.fiyat ?? (v.iptal_fiyat ? fiyatYaz(v.iptal_fiyat).replace(/[^\d.]/g, '') : '');
+            const set = (patch: any) => setIptalSecim(p => ({ ...p, [kart.id]: { ...(p[kart.id] ?? {}), ...patch } }));
+            const chip = (k: string, l: string, aktif: boolean, onPress: () => void) => (
+              <Pressable key={k} onPress={onPress} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: aktif ? '#E53935' : Colors.outline, backgroundColor: aktif ? 'rgba(229,57,53,0.2)' : 'transparent' }}>
+                <Text style={{ fontSize: 12, color: Colors.onSurface }}>{l}</Text>
+              </Pressable>
+            );
+            return (
+              <View style={{ marginTop: 8 }}>
+                <Text style={[styles.soluk, { fontSize: 12, marginBottom: 4 }]}>Neden iptal? 🔒</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                  {SEBEPLER.map(([k, l]) => chip(k, l, sebep === k, () => set({ sebep: k })))}
+                </View>
+                {sebep === 'satildi' && (
+                  <>
+                    <Text style={[styles.soluk, { fontSize: 12, marginTop: 8, marginBottom: 4 }]}>Ne zaman satıldı? (yaklaşık)</Text>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {ZAMANLAR.map(([k, l]) => chip(k, l, zaman === k, () => set({ zaman: zaman === k ? '' : k })))}
+                    </View>
+                    <TextInput value={fiyat} keyboardType="numeric" placeholder="Gerçek satış fiyatı (opsiyonel) örn. 6.350.000" placeholderTextColor="#4d6a80"
+                      onChangeText={t => set({ fiyat: t.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') })}
+                      style={{ marginTop: 8, borderWidth: 1, borderColor: Colors.outline, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: Colors.onSurface }} />
+                  </>
+                )}
+              </View>
+            );
+          })()}
         </View>
       );
     }

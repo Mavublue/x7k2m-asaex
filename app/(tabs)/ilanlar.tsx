@@ -14,6 +14,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { WebView } from '../../lib/webview';
 import { supabase } from '../../lib/supabase';
+import IptalSebepModal, { iptalSebepKaydetHepsi, type IptalSecim } from '../../components/IptalSebepModal';
 import { deleteIlanPhotos } from '../../lib/r2';
 import { cacheGet, cacheSet, cacheGetFast, cacheRememberUid } from '../../lib/cache';
 import { Colors, Radius, Spacing } from '../../constants/theme';
@@ -258,6 +259,7 @@ export default function IlanlarScreen() {
   const [ozellikModal, setOzellikModal] = useState<'ekle' | 'cikar' | null>(null);
   const [ozellikSecili, setOzellikSecili] = useState<Set<string>>(new Set());
   const [durumModal, setDurumModal] = useState(false);
+  const [iptalIds, setIptalIds] = useState<string[] | null>(null); // toplu İptal'de sebep sorusu
   const [katModal, setKatModal] = useState(false);
   const [topluKatSayisi, setTopluKatSayisi] = useState<string>('');
   const [topluBulunduguKat, setTopluBulunduguKat] = useState<string>('');
@@ -715,11 +717,24 @@ export default function IlanlarScreen() {
   async function topluDurum(yeni: 'Aktif' | 'İptal') {
     const ids = Array.from(seciliIds);
     if (!ids.length) return;
+    if (yeni === 'İptal') { setDurumModal(false); setIptalIds(ids); return; }
     setTopluIslem(true);
     await supabase.from('ilanlar').update({ durum: yeni }).in('id', ids);
-    setIlanlar(prev => prev.map(i => seciliIds.has(i.id) ? { ...i, durum: yeni, musteri_gizle: yeni === 'İptal' ? true : i.musteri_gizle } : i));
+    setIlanlar(prev => prev.map(i => seciliIds.has(i.id) ? { ...i, durum: yeni, musteri_gizle: i.musteri_gizle } : i));
     setTopluIslem(false);
     setDurumModal(false);
+    secimKapat();
+  }
+
+  async function topluIptalUygula(secimler: Record<string, IptalSecim>) {
+    const ids = iptalIds;
+    if (!ids?.length) return;
+    setTopluIslem(true);
+    await supabase.from('ilanlar').update({ durum: 'İptal' }).in('id', ids);
+    await iptalSebepKaydetHepsi(secimler);
+    setIlanlar(prev => prev.map(i => ids.includes(i.id) ? { ...i, durum: 'İptal', musteri_gizle: true } : i));
+    setTopluIslem(false);
+    setIptalIds(null);
     secimKapat();
   }
 
@@ -1191,6 +1206,8 @@ export default function IlanlarScreen() {
           </TouchableOpacity>
         </View>
       )}
+
+      {iptalIds && <IptalSebepModal ilanlar={iptalIds.map(id => { const i = ilanlar.find(x => x.id === id); return { id, etiket: i ? `${(i as any).portfoy_no ? '#' + (i as any).portfoy_no + ' · ' : ''}${i.baslik}` : id }; })} bekliyor={topluIslem} onTamam={topluIptalUygula} onVazgec={() => setIptalIds(null)} />}
 
       {/* Durum Modal */}
       <Modal visible={durumModal} animationType="fade" transparent onRequestClose={() => setDurumModal(false)}>

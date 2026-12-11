@@ -5,8 +5,8 @@ import { Colors } from '../constants/theme';
 
 // İlan İptal sebebi — ayrı tablo ilan_iptal_sebep (müşteri RPC'leri ilanlar.* döndürür → orada tutulmaz).
 // Satıldı ise yaklaşık zaman (net tarih bilinmez) + opsiyonel gerçek fiyat. Jarvis okur. Web: IlanForm.tsx
-const SEBEPLER: [string, string][] = [['satildi', 'Satıldı'], ['kaldirildi', 'Satıştan kaldırıldı'], ['bilinmiyor', 'Bilmiyorum']];
-const ZAMANLAR: [string, string][] = [['bu_hafta', 'Bu hafta'], ['1_hafta', '1 hafta önce'], ['2_3_hafta', '2-3 hafta önce'], ['1_ay', '1 ay önce'], ['2_3_ay', '2-3 ay önce'], ['4_6_ay', '4-6 ay önce']];
+export const SEBEPLER: [string, string][] = [['satildi', 'Satıldı'], ['kaldirildi', 'Satıştan kaldırıldı'], ['bilinmiyor', 'Bilmiyorum']];
+export const ZAMANLAR: [string, string][] = [['bu_hafta', 'Bu hafta'], ['1_hafta', '1 hafta önce'], ['2_3_hafta', '2-3 hafta önce'], ['1_ay', '1 ay önce'], ['2_3_ay', '2-3 ay önce'], ['4_6_ay', '4-6 ay önce']];
 const binlik = (s: string) => s.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 
 export function useIptalSebep(ilanId: string | undefined) {
@@ -48,7 +48,7 @@ function Chip({ label, aktif, onPress }: { label: string; aktif: boolean; onPres
   );
 }
 
-export default function IptalSebepAlani({ s, inputStyle }: { s: ReturnType<typeof useIptalSebep>; inputStyle: any }) {
+export default function IptalSebepAlani({ s, inputStyle, fiyatGizle }: { s: ReturnType<typeof useIptalSebep>; inputStyle: any; fiyatGizle?: boolean }) {
   const etiket = { fontSize: 13, fontWeight: '600' as const, color: Colors.onSurface, marginBottom: 6 };
   return (
     <View style={{ gap: 12, marginTop: 4 }}>
@@ -66,11 +66,13 @@ export default function IptalSebepAlani({ s, inputStyle }: { s: ReturnType<typeo
               {ZAMANLAR.map(([k, l]) => <Chip key={k} label={l} aktif={s.zaman === k} onPress={() => s.setZaman(s.zaman === k ? '' : k)} />)}
             </View>
           </View>
-          <View>
-            <Text style={etiket}>Gerçek satış fiyatı (biliyorsan, opsiyonel)</Text>
-            <TextInput style={inputStyle} keyboardType="numeric" value={s.fiyat} onChangeText={v => s.setFiyat(binlik(v))}
-              placeholder="Örn. 6.350.000" placeholderTextColor={Colors.outlineVariant} />
-          </View>
+          {!fiyatGizle && (
+            <View>
+              <Text style={etiket}>Gerçek satış fiyatı (biliyorsan, opsiyonel)</Text>
+              <TextInput style={inputStyle} keyboardType="numeric" value={s.fiyat} onChangeText={v => s.setFiyat(binlik(v))}
+                placeholder="Örn. 6.350.000" placeholderTextColor={Colors.outlineVariant} />
+            </View>
+          )}
         </>
       )}
       <Text style={{ fontSize: 12, color: Colors.outline }}>Sadece sen ve Jarvis görürsün; müşteri sayfalarında çıkmaz.</Text>
