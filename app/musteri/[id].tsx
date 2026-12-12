@@ -40,14 +40,24 @@ function telAra(numara: string) {
   ]);
 }
 
+async function notIlanAc(no: string) {
+  const { data } = await supabase.from('ilanlar').select('id').eq('portfoy_no', no).maybeSingle();
+  if (data?.id) router.push(`/ilan/${data.id}`);
+  else Alert.alert('Bulunamadı', `#${no} numaralı ilan yok.`);
+}
+
 function NotIcerik({ icerik }: { icerik: string }) {
-  const parcalar = icerik.split(/(\+?\d[\d\s()\-]{6,}\d)/g);
+  // #1378 gibi ilan numarası → ilan detayına git (önce #no ayrılır, sonra telefon)
+  const parcalar = icerik.split(/(#\d{3,6}|\+?\d[\d\s()\-]{6,}\d)/g);
   // selectable: basılı tutup sürükleyerek metnin bir kısmını seçip kopyala
   // (tümünü kopyalamak için "Tümünü Seç" → Kopyala). Telefon linkleri hâlâ tıklanır.
   return (
     <Text selectable style={styles.notIcerik}>
       {parcalar.map((p, i) => {
         // Sadece gerçek telefon: 10-13 rakam, 0/5/90/+ ile başlar (fiyat vb. sayılar link olmaz)
+        if (/^#\d{3,6}$/.test(p)) {
+          return <Text key={i} style={styles.notTelLink} onPress={() => notIlanAc(p.slice(1))}>{p}</Text>;
+        }
         const rakamlar = p.replace(/[^\d]/g, '');
         const telefonMu = rakamlar.length >= 10 && rakamlar.length <= 13
           && (p.trim().startsWith('+') || /^(0|5|90)/.test(rakamlar));
