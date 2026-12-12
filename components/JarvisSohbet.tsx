@@ -159,6 +159,48 @@ function tarihYaz(iso: string, saatli: boolean) {
 // her ilanın kendi sohbeti hatırlanır (AsyncStorage jarvis_ilan_sohbet_<id>). Web karşılığı: panel/jarvis/JarvisSohbet.tsx
 export type JarvisIlan = { id: string; portfoy_no: string | null; baslik: string };
 const ILAN_ONEK_RE = /^\[ilan:\s*#?(\d+)\]\s*/;
+
+// "Jarvis'e yaz" butonunun eklediği [satış önerisi …] [müşteri: …] bloğunu ekranda derli toplu göstermek için ayrıştırır.
+// Jarvis'e giden metin DEĞİŞMEZ; sadece balonda çizim. Biçim tanınmazsa null → düz metin.
+const SATIS_RE = /^\[satış önerisi\s+([^\s—;]+)(?:\s+—\s+([^:;]+?):\s*([\s\S]*?))?;\s*neden:\s*([\s\S]*?)\]\s*(?:\[müşteri:\s*\S+\s*([^\]]*)\]\s*)?([\s\S]*)$/;
+function satisAyir(t: string) {
+  const m = t.match(SATIS_RE);
+  if (!m) return null;
+  const [, kod, kad, acik, neden, musteri, yazi] = m;
+  const n = neden.match(/^([\s\S]*?)\s+ilan #\d+:\s([\s\S]*)$/);
+  const gerekce = (n ? n[1] : neden).split('\n').map(s => s.trim()).filter(Boolean);
+  return { kod, kad: kad?.trim(), acik: acik?.trim(), ozet: n ? n[2].trim() : '', gerekce, musteri: musteri?.trim(), yazi: yazi.trim() };
+}
+function BenMetni({ metin, ilanModu }: { metin: string; ilanModu: boolean }) {
+  const [detay, setDetay] = useState(false);
+  const m = metin.match(ILAN_ONEK_RE);
+  const rest = m ? metin.slice(m[0].length) : metin;
+  const etiket = m && !ilanModu ? <Text style={{ opacity: 0.7, fontSize: 12 }}>🏠 #{m[1]} · </Text> : null;
+  const s = satisAyir(rest);
+  if (!s) return <Text style={{ color: '#eafcff', fontSize: 14 }}>{etiket}{rest}</Text>;
+  return (
+    <View>
+      {etiket ? <Text style={{ color: '#eafcff' }}>{etiket}</Text> : null}
+      <View style={{ borderWidth: 1, borderColor: 'rgba(251,191,36,0.35)', backgroundColor: 'rgba(251,191,36,0.07)', borderRadius: 10, paddingVertical: 8, paddingHorizontal: 10, marginBottom: 8 }}>
+        <Text style={{ fontSize: 11, letterSpacing: 1, fontWeight: '700', color: '#fbbf24' }}>
+          💡 SATIŞ ÖNERİSİ · {s.kod}{s.kad ? ` · ${s.kad}` : ''}
+        </Text>
+        {s.ozet ? <Text style={{ color: '#eafcff', fontSize: 13, fontWeight: '600', marginTop: 4 }}>{s.ozet}</Text> : null}
+        <Pressable onPress={() => setDetay(d => !d)} hitSlop={8} style={{ marginTop: 4 }}>
+          <Text style={{ color: '#eafcff', fontSize: 12, opacity: 0.7 }}>{detay ? 'Detay ▴' : 'Detay ▾'}</Text>
+        </Pressable>
+        {detay && (
+          <View style={{ marginTop: 4, gap: 3 }}>
+            {s.acik ? <Text style={{ color: '#eafcff', fontSize: 12, opacity: 0.8 }}>{s.acik}</Text> : null}
+            {s.gerekce.map((g, i) => <Text key={i} style={{ color: '#eafcff', fontSize: 12, opacity: 0.8 }}>{g}</Text>)}
+          </View>
+        )}
+      </View>
+      {s.musteri ? <Text style={{ color: '#eafcff', fontSize: 12, opacity: 0.75, marginBottom: 3 }}>👤 {s.musteri}</Text> : null}
+      <Text style={{ color: '#eafcff', fontSize: 14 }}>{s.yazi}</Text>
+    </View>
+  );
+}
 // 🏠 İlan seç: İlanlarım sekmesine gidip dönülür (jarvisIlan param). Nöbetçi kartından istendiyse seçim o karta gider.
 type SecIlan = { id: string; no: string; baslik: string; foto: string | null };
 let ilanSecHedefKart: string | null = null;
@@ -1080,13 +1122,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                 <View key={k.id} style={{ gap: 6 }}>
                   {/* Kullanıcı */}
                   <View style={styles.balonBen}>
-                    <Text style={{ color: '#eafcff', fontSize: 14 }}>
-                      {(() => {
-                        const m = k.metin.match(ILAN_ONEK_RE);
-                        if (!m) return k.metin;
-                        return <>{!ilanModu && <Text style={{ opacity: 0.7, fontSize: 12 }}>🏠 #{m[1]} · </Text>}{k.metin.slice(m[0].length)}</>;
-                      })()}
-                    </Text>
+                    <BenMetni metin={k.metin} ilanModu={!!ilanModu} />
                   </View>
                   {/* Jarvis */}
                   <View style={[{ alignSelf: 'flex-start', maxWidth: '92%' }, (k.jarvis_kartlar ?? []).length ? { width: '92%' } : null]}>
