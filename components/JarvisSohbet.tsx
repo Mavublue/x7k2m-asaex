@@ -872,6 +872,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         <View>
           <Text style={[styles.govde, { fontWeight: '700' }]}>{[v.ad, v.soyad].filter(Boolean).join(' ')}{v.telefon ? <Text style={styles.soluk}>{` · ${v.telefon}`}</Text> : null}</Text>
           {!!v.istek && <Text style={styles.soluk}>🎯 {istekYaz(v.istek)}</Text>}
+          {!!v.not && <Text style={styles.soluk}>📝 {v.not}</Text>}
           {v.benzer?.length > 0 && <Text style={{ color: '#f59e0b', fontSize: 12, marginTop: 4 }}>⚠️ Benzer isim var: {v.benzer.join(', ')}</Text>}
         </View>
       );

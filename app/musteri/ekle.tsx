@@ -215,6 +215,7 @@ export default function MusteriEkleScreen() {
       setJarvisKartId(k.id);
       setAd(v.ad ?? '');
       setSoyad(v.soyad ?? '');
+      if (typeof v.not === 'string' && v.not.trim()) setYeniNotlar([{ icerik: v.not.trim(), tarih: new Date().toISOString() }]);
       if (v.telefon) {
         const sp = ayirTelefon(v.telefon, kod);
         setTelKod(sp.kod);
