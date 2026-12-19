@@ -497,6 +497,17 @@ export default function IlanDuzenleScreen() {
             {durum === 'İptal' && <IptalSebepAlani s={iptal} inputStyle={styles.input} />}
           </FormGroup>
 
+          {/* Müşteriye Gizle */}
+          <TouchableOpacity style={styles.gizleRow} onPress={() => setMusteriGizle(v => !v)} activeOpacity={0.7}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.label}>Müşteriye Gizle</Text>
+              <Text style={styles.gizleAlt}>Bu ilan toplu paylaşımlarda görünmez</Text>
+            </View>
+            <View style={[styles.tikBox, musteriGizle && styles.tikBoxAktif]}>
+              {musteriGizle && <Text style={styles.tikIsaret}>✓</Text>}
+            </View>
+          </TouchableOpacity>
+
           {/* Fotoğraflar */}
           <FormGroup label="Fotoğraflar">
             <FotoGridSortable
@@ -550,17 +561,6 @@ export default function IlanDuzenleScreen() {
           <FormGroup label="İlan Başlığı *">
             <TextInput style={[styles.input, submitted && !baslik && styles.inputErr]} value={baslik} onChangeText={setBaslik} placeholderTextColor={Colors.outlineVariant} />
           </FormGroup>
-
-          {/* Müşteriye Gizle */}
-          <TouchableOpacity style={styles.gizleRow} onPress={() => setMusteriGizle(v => !v)} activeOpacity={0.7}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Müşteriye Gizle</Text>
-              <Text style={styles.gizleAlt}>Bu ilan toplu paylaşımlarda görünmez</Text>
-            </View>
-            <View style={[styles.tikBox, musteriGizle && styles.tikBoxAktif]}>
-              {musteriGizle && <Text style={styles.tikIsaret}>✓</Text>}
-            </View>
-          </TouchableOpacity>
 
           <FormGroup label="İlan Tipi *">
             <View style={styles.chipRow}>
