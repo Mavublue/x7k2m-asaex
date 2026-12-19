@@ -254,6 +254,7 @@ export default function IlanDetayScreen() {
   const [musteriGorunum, setMusteriGorunum] = useState(false);
   // 🚫 Bu ilanı istemeyen müşteriler + sebepleri (Jarvis ilan_red kartıyla kaydedilir; 12-05)
   const [itirazlar, setItirazlar] = useState<any[]>([]);
+  const [satis, setSatis] = useState<any>(null); // ilan_satis: kim kaç paraya aldı
   const [itirazAcik, setItirazAcik] = useState(false);
   const [telefon, setTelefon] = useState('');
   const [eslesModal, setEslesModal] = useState(false);
@@ -315,6 +316,8 @@ export default function IlanDetayScreen() {
     supabase.from('musteri_ilan_red').select('id, musteri_id, sebep, fiyat, updated_at, musteriler(ad, soyad, etiketler)')
       .eq('ilan_id', id).order('updated_at', { ascending: false })
       .then(({ data }) => setItirazlar(data ?? []));
+    supabase.from('ilan_satis').select('satis_fiyati, tarih, musteri_id, musteriler(ad, soyad)')
+      .eq('ilan_id', id).maybeSingle().then(({ data }) => setSatis(data ?? null));
   }, [id]);
 
   useEffect(() => {
@@ -944,6 +947,15 @@ export default function IlanDetayScreen() {
                   ? <Text style={styles.aciklama}>{ilan.musteri_aciklamasi}</Text>
                   : <Text style={styles.aciklamaYok}>Müşteri açıklaması eklenmemiş</Text>
               )}
+            </View>
+          )}
+
+          {/* 💰 Satış bilgisi: kim kaç paraya aldı (ilan_satis) */}
+          {satis && !musteriGorunum && (
+            <View style={[styles.section, { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', borderWidth: 1 }]}>
+              <Text style={{ fontSize: 14, color: '#065f46' }}>
+                💰 <Text style={{ fontWeight: '700' }}>{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
+              </Text>
             </View>
           )}
 
