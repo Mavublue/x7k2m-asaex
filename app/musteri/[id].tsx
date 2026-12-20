@@ -442,17 +442,19 @@ export default function MusteriDetayScreen() {
     const cacheKey = `panel_musteri_detay_${id}`;
     const cached = await cacheGet<any>(cacheKey);
     if (cached) applyMusteri(cached.rpcData, cached.gData, cached.bData);
-    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_musteri_detay', { mid: id });
-    if (rpcErr) { console.error('RPC error:', rpcErr); if (!cached) Alert.alert('Hata', rpcErr.message); setLoading(false); return; }
-    let gData: any = null, bData: any = null;
-    if (rpcData?.musteri) {
-      ({ data: gData } = await supabase.from('musteri_gorevler')
-        .select('*').eq('musteri_id', id).order('tamamlandi').order('hedef_tarih', { ascending: true, nullsFirst: false }));
-      ({ data: bData } = await supabase.from('bildirimler')
+    // 3 sorgu birbirinden bağımsız → paralel (art arda 3 ağ gidiş-dönüşü yavaştı)
+    const [{ data: rpcData, error: rpcErr }, gRes, bRes] = await Promise.all([
+      supabase.rpc('get_musteri_detay', { mid: id }),
+      supabase.from('musteri_gorevler')
+        .select('*').eq('musteri_id', id).order('tamamlandi').order('hedef_tarih', { ascending: true, nullsFirst: false }),
+      supabase.from('bildirimler')
         .select('id, tip, veri, okundu_at, created_at')
         .eq('musteri_id', id).is('silindi_at', null)
-        .order('created_at', { ascending: false }));
-    }
+        .order('created_at', { ascending: false }),
+    ]);
+    if (rpcErr) { console.error('RPC error:', rpcErr); if (!cached) Alert.alert('Hata', rpcErr.message); setLoading(false); return; }
+    const gData: any = rpcData?.musteri ? gRes.data : null;
+    const bData: any = rpcData?.musteri ? bRes.data : null;
     applyMusteri(rpcData, gData, bData);
     cacheSet(cacheKey, { rpcData, gData, bData });
     tazeRef.current = true;

@@ -41,7 +41,8 @@ function goreciZaman(iso: string): string {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-const BILDIRIM_SELECT = 'id, tip, ilan_id, musteri_id, gorev_id, asistan_oneri_id, veri, okundu_at, silindi_at, created_at, ilan:ilanlar(id, baslik, fotograflar, fiyat), musteri:musteriler(id, ad, soyad, etiketler, telefon, durum, musteri_tipi, musteri_istekler(tip, butce_min, butce_max, tercih_konum, min_oda)), gorev:musteri_gorevler(id, baslik, hedef_tarih)';
+const BILDIRIM_SAYFA = 40;
+const BILDIRIM_SELECT ='id, tip, ilan_id, musteri_id, gorev_id, asistan_oneri_id, veri, okundu_at, silindi_at, created_at, ilan:ilanlar(id, baslik, fotograflar, fiyat), musteri:musteriler(id, ad, soyad, etiketler, telefon, durum, musteri_tipi, musteri_istekler(tip, butce_min, butce_max, tercih_konum, min_oda)), gorev:musteri_gorevler(id, baslik, hedef_tarih)';
 
 export default function DashboardScreen() {
   const [userName, setUserName] = useState('');
@@ -99,6 +100,17 @@ export default function DashboardScreen() {
   const [aktifFiltre, setAktifFiltre] = useState<string | null>(null);
   const [sadeceOkunmamis, setSadeceOkunmamis] = useState(false);
   const [sortAsc, setSortAsc] = useState(false);
+  // Sayfalama: liste sunucuda filtrelenir/sıralanır, SAYFA kadar çekilir, aşağı inildikçe devamı yüklenir.
+  // Rozet ve filtre sayıları listeden değil bildirim_sayilari() RPC'sinden gelir (liste kısmi).
+  const [sayilar, setSayilar] = useState<{ toplam: number; okunmamis: number; tipler: Record<string, number> } | null>(null);
+  const [hepsiYuklendi, setHepsiYuklendi] = useState(false);
+  const hepsiRef = useRef(false);
+  hepsiRef.current = hepsiYuklendi;
+  const devamYukleniyorRef = useRef(false);
+  const istekNoRef = useRef(0);
+  const filtreRef = useRef<{ tip: string | null; okunmamis: boolean; asc: boolean }>({ tip: null, okunmamis: false, asc: false });
+  filtreRef.current = { tip: aktifFiltre, okunmamis: sadeceOkunmamis, asc: sortAsc };
+  const ilkFiltreRef = useRef(true);
   const scrollRef = useRef<ScrollViewRef>(null);
   const bildirimListRef = useRef<FlatList<any>>(null);
   const takipY = useRef(0);
@@ -109,9 +121,19 @@ export default function DashboardScreen() {
   const filtreliSirali = useMemo(() => (aktifFiltre ? sirali.filter(b => b.tip === aktifFiltre) : sirali).filter(b => sadeceOkunmamis ? !b.okundu : true), [sirali, aktifFiltre, sadeceOkunmamis]);
   const filtreSayilar = useMemo(() => {
     const s: Record<string, number> = {};
-    FILTRE_SIRA.forEach(t => { s[t] = sirali.filter(b => b.tip === t).length; });
+    FILTRE_SIRA.forEach(t => { s[t] = sayilar ? (sayilar.tipler[t] ?? 0) : sirali.filter(b => b.tip === t).length; });
     return s;
-  }, [sirali]);
+  }, [sirali, sayilar]);
+  // sayılar sunucudan (liste kısmi); RPC gelene kadar yüklü listeden hesapla
+  const okunmamisSayisi = sayilar ? sayilar.okunmamis : bildirimler.filter(b => !b.okundu).length;
+  const toplamSayisi = sayilar ? sayilar.toplam : sirali.length;
+
+  // filtre/sıralama değişince sunucudan baştan çek (ilk açılışta mount effect'i çeker)
+  useEffect(() => {
+    if (ilkFiltreRef.current) { ilkFiltreRef.current = false; return; }
+    fetchBildirimler(false, true);
+    bildirimListRef.current?.scrollToOffset({ offset: 0, animated: false });
+  }, [aktifFiltre, sadeceOkunmamis, sortAsc]);
 
   useEffect(() => {
     (async () => {
@@ -335,27 +357,68 @@ export default function DashboardScreen() {
     ];
     bildirimlerRef.current = next;
     setBildirimler(next);
-    cacheSet(`app_bildirimler_${session.user.id}`, next);
+    const f = filtreRef.current;
+    if (!f.tip && !f.okunmamis && !f.asc) cacheSet(`app_bildirimler_${session.user.id}`, next.slice(0, BILDIRIM_SAYFA));
+    fetchSayilar();
   }
 
-  async function fetchBildirimler(seedFromCache = false) {
+  function bildirimSorgu(uid: string, from: number, to: number) {
+    const f = filtreRef.current;
+    let q = supabase.from('bildirimler').select(BILDIRIM_SELECT)
+      .eq('user_id', uid).is('silindi_at', null);
+    if (f.tip) q = q.eq('tip', f.tip);
+    if (f.okunmamis) q = q.is('okundu_at', null);
+    // aynı anda üretilen bildirimlerin created_at'i eşit olabilir → id ikinci anahtar, sayfalar kaymasın
+    return q.order('created_at', { ascending: f.asc }).order('id', { ascending: f.asc }).range(from, to);
+  }
+
+  async function fetchSayilar() {
+    const { data } = await supabase.rpc('bildirim_sayilari');
+    if (data) setSayilar(data as any);
+  }
+
+  async function fetchBildirimler(seedFromCache = false, sifirla = false) {
     const { data: { session } } = await supabase.auth.getSession();
     if (!session) return;
     const cacheKey = `app_bildirimler_${session.user.id}`;
+    const f = filtreRef.current;
+    const varsayilan = !f.tip && !f.okunmamis && !f.asc;
     if (seedFromCache) {
       const cached = await cacheGet<any[]>(cacheKey);
-      if (cached) setBildirimler(cached);
+      if (cached) setBildirimler(cached.slice(0, BILDIRIM_SAYFA));
     }
-    const { data } = await supabase
-      .from('bildirimler')
-      .select(BILDIRIM_SELECT)
-      .eq('user_id', session.user.id)
-      .is('silindi_at', null)
-      .order('created_at', { ascending: false });
+    const no = ++istekNoRef.current;
+    // yenilemede (ön plana dönüş) ekrandaki kadarını tazele; filtre değişince baştan SAYFA
+    const adet = sifirla ? BILDIRIM_SAYFA : Math.min(Math.max(bildirimlerRef.current.length, BILDIRIM_SAYFA), 200);
+    const { data } = await bildirimSorgu(session.user.id, 0, adet - 1);
+    if (no !== istekNoRef.current) return; // daha yeni bir istek başladı
     if (data) {
       const mapped = data.map(mapBildirim);
+      bildirimlerRef.current = mapped;
       setBildirimler(mapped);
-      cacheSet(cacheKey, mapped);
+      setHepsiYuklendi(data.length < adet);
+      if (varsayilan) cacheSet(cacheKey, mapped.slice(0, BILDIRIM_SAYFA));
+    }
+    fetchSayilar();
+  }
+
+  async function devamiYukle() {
+    if (devamYukleniyorRef.current || hepsiRef.current) return;
+    devamYukleniyorRef.current = true;
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session) return;
+      const no = istekNoRef.current;
+      const mevcut = bildirimlerRef.current.length;
+      const { data } = await bildirimSorgu(session.user.id, mevcut, mevcut + BILDIRIM_SAYFA - 1);
+      if (no !== istekNoRef.current || !data) return; // filtre değişti, bu sayfa eski
+      const var_ = new Set(bildirimlerRef.current.map(b => b.id));
+      const next = [...bildirimlerRef.current, ...data.map(mapBildirim).filter(b => !var_.has(b.id))];
+      bildirimlerRef.current = next;
+      setBildirimler(next);
+      setHepsiYuklendi(data.length < BILDIRIM_SAYFA);
+    } finally {
+      devamYukleniyorRef.current = false;
     }
   }
 
@@ -539,11 +602,13 @@ export default function DashboardScreen() {
     const yeni = !b.okundu;
     setBildirimler(prev => prev.map(x => x.id === id ? { ...x, okundu: yeni } : x));
     await supabase.from('bildirimler').update({ okundu_at: yeni ? new Date().toISOString() : null }).eq('id', id);
+    fetchSayilar();
   }
 
   async function bildirimSil(id: string) {
     setBildirimler(prev => prev.filter(x => x.id !== id));
     await supabase.from('bildirimler').update({ silindi_at: new Date().toISOString() }).eq('id', id);
+    fetchSayilar();
   }
 
   async function tumunuOkunduYap() {
@@ -551,7 +616,8 @@ export default function DashboardScreen() {
     if (!session) return;
     // tip filtresi seçiliyse sadece o tip okundu olur
     const tip = aktifFiltre;
-    if (!bildirimler.some(b => !b.okundu && (!tip || b.tip === tip))) return;
+    // liste kısmi: yüklenmemiş okunmamışlar da olabilir → sayıya bak, yerel listeye değil
+    if (sayilar ? (tip ? !(sayilar.tipler[tip] > 0) && !bildirimler.some(b => !b.okundu && b.tip === tip) : sayilar.okunmamis === 0) : !bildirimler.some(b => !b.okundu && (!tip || b.tip === tip))) return;
     const onceki = bildirimler;
     setBildirimler(prev => prev.map(x => (!tip || x.tip === tip) ? { ...x, okundu: true } : x));
     // id listesi yerine filtre: yüzlerce id URL'i aşıyor, update sessizce 0 satır yapıyordu
@@ -560,6 +626,7 @@ export default function DashboardScreen() {
     if (tip) q = q.eq('tip', tip);
     const { error } = await q;
     if (error) setBildirimler(onceki);
+    fetchBildirimler(false, true);
   }
 
   async function musteriTumunuOkundu(musteriId: string) {
@@ -571,6 +638,7 @@ export default function DashboardScreen() {
     const { error } = await supabase.from('bildirimler').update({ okundu_at: new Date().toISOString() })
       .eq('user_id', session.user.id).eq('musteri_id', musteriId).is('okundu_at', null).is('silindi_at', null);
     if (error) setBildirimler(onceki);
+    fetchSayilar();
   }
 
   async function onRefresh() {
@@ -727,9 +795,9 @@ export default function DashboardScreen() {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <TouchableOpacity style={styles.bildirimWrap} onPress={() => setBildirimModal(true)}>
               <Text style={styles.bildirimIcon}>🔔</Text>
-              {bildirimler.filter(b => !b.okundu).length > 0 && (
+              {okunmamisSayisi > 0 && (
                 <View style={styles.bildirimBadge}>
-                  <Text style={styles.bildirimBadgeText}>{bildirimler.filter(b => !b.okundu).length}</Text>
+                  <Text style={styles.bildirimBadgeText}>{okunmamisSayisi}</Text>
                 </View>
               )}
             </TouchableOpacity>
@@ -1042,7 +1110,7 @@ export default function DashboardScreen() {
             {(() => {
               return (
                 <View style={{ display: detayBildirim ? 'none' : 'flex', flex: 1 }}>
-                  {sirali.length === 0 ? (
+                  {sirali.length === 0 && !aktifFiltre && !sadeceOkunmamis && hepsiYuklendi ? (
                     <View style={styles.bdBos}>
                       <Text style={styles.bdBosText}>Bildirim yok</Text>
                     </View>
@@ -1057,10 +1125,10 @@ export default function DashboardScreen() {
                             <Text style={{ fontSize: 12, fontWeight: '600', color: Colors.onSurface }}>{sortAsc ? '↑ Eski' : '↓ Yeni'}</Text>
                           </TouchableOpacity>
                           <TouchableOpacity onPress={() => setSadeceOkunmamis(v => !v)} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 14, backgroundColor: sadeceOkunmamis ? Colors.primary : Colors.surfaceContainerHigh, borderWidth: 1, borderColor: Colors.outlineVariant }}>
-                            <Text style={{ fontSize: 12, fontWeight: '600', color: sadeceOkunmamis ? '#fff' : Colors.onSurface }}>Okunmamış ({bildirimler.filter(b => !b.okundu).length})</Text>
+                            <Text style={{ fontSize: 12, fontWeight: '600', color: sadeceOkunmamis ? '#fff' : Colors.onSurface }}>Okunmamış ({okunmamisSayisi})</Text>
                           </TouchableOpacity>
                           <TouchableOpacity onPress={() => setAktifFiltre(null)} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 14, backgroundColor: aktifFiltre === null ? Colors.primary : Colors.surfaceContainerHigh, borderWidth: 1, borderColor: Colors.outlineVariant }}>
-                            <Text style={{ fontSize: 12, fontWeight: '600', color: aktifFiltre === null ? '#fff' : Colors.onSurface }}>Tümü ({sirali.length})</Text>
+                            <Text style={{ fontSize: 12, fontWeight: '600', color: aktifFiltre === null ? '#fff' : Colors.onSurface }}>Tümü ({toplamSayisi})</Text>
                           </TouchableOpacity>
                           {FILTRE_SIRA.filter(t => filtreSayilar[t] > 0).map(t => {
                             const meta = FILTRE_BASLIK[t];
@@ -1084,7 +1152,10 @@ export default function DashboardScreen() {
                       contentContainerStyle={{ padding: Spacing.md, gap: 8 }}
                       initialNumToRender={20}
                       maxToRenderPerBatch={10}
-                      windowSize={41}
+                      windowSize={21}
+                      onEndReachedThreshold={0.6}
+                      onEndReached={() => { devamiYukle(); }}
+                      ListFooterComponent={hepsiYuklendi ? undefined : <ActivityIndicator style={{ paddingVertical: 12 }} />}
                       onScrollToIndexFailed={(info) => {
                         const off = Math.max(0, info.averageItemLength * info.index - 100);
                         bildirimListRef.current?.scrollToOffset({ offset: off, animated: false });
@@ -1095,20 +1166,11 @@ export default function DashboardScreen() {
                       ListHeaderComponent={(
                         <View style={{ gap: 8, marginBottom: 8 }}>
                           <View style={{ flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 8 }}>
-                            {filtreliSirali.some(b => !b.okundu) && (
+                            {okunmamisSayisi > 0 && (
                               <TouchableOpacity onPress={() => {
-                                const eski = [...filtreliSirali].filter(b => !b.okundu).sort((a, b) => (a.tarih || '').localeCompare(b.tarih || ''))[0];
-                                if (!eski) return;
-                                const idx = filtreliSirali.findIndex(b => b.id === eski.id);
-                                if (idx < 0) return;
-                                const tryScroll = (attempt = 0) => {
-                                  try {
-                                    bildirimListRef.current?.scrollToIndex({ index: idx, animated: attempt === 0, viewPosition: 0.5 });
-                                  } catch {
-                                    if (attempt < 5) setTimeout(() => tryScroll(attempt + 1), 200);
-                                  }
-                                };
-                                tryScroll();
+                                // liste kısmi olduğundan: eskiden yeniye + sadece okunmamış → en eski okunmamış en üstte
+                                setSortAsc(true);
+                                setSadeceOkunmamis(true);
                               }} style={{ paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, backgroundColor: 'rgba(229,57,53,0.15)', borderWidth: 1, borderColor: 'rgba(229,57,53,0.4)' }}>
                                 <Text style={{ fontSize: 12, fontWeight: '600', color: Colors.primary }}>⬇ En eski okunmamış</Text>
                               </TouchableOpacity>
@@ -1122,10 +1184,10 @@ export default function DashboardScreen() {
                               <Text style={{ fontSize: 12, fontWeight: '600', color: Colors.onSurface }}>{sortAsc ? '↑ Eski' : '↓ Yeni'}</Text>
                             </TouchableOpacity>
                             <TouchableOpacity onPress={() => setSadeceOkunmamis(v => !v)} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 14, backgroundColor: sadeceOkunmamis ? Colors.primary : Colors.surfaceContainerHigh, borderWidth: 1, borderColor: Colors.outlineVariant }}>
-                              <Text style={{ fontSize: 12, fontWeight: '600', color: sadeceOkunmamis ? '#fff' : Colors.onSurface }}>Okunmamış ({bildirimler.filter(b => !b.okundu).length})</Text>
+                              <Text style={{ fontSize: 12, fontWeight: '600', color: sadeceOkunmamis ? '#fff' : Colors.onSurface }}>Okunmamış ({okunmamisSayisi})</Text>
                             </TouchableOpacity>
                             <TouchableOpacity onPress={() => setAktifFiltre(null)} style={{ paddingHorizontal: 11, paddingVertical: 6, borderRadius: 14, backgroundColor: aktifFiltre === null ? Colors.primary : Colors.surfaceContainerHigh, borderWidth: 1, borderColor: Colors.outlineVariant }}>
-                              <Text style={{ fontSize: 12, fontWeight: '600', color: aktifFiltre === null ? '#fff' : Colors.onSurface }}>Tümü ({sirali.length})</Text>
+                              <Text style={{ fontSize: 12, fontWeight: '600', color: aktifFiltre === null ? '#fff' : Colors.onSurface }}>Tümü ({toplamSayisi})</Text>
                             </TouchableOpacity>
                             {FILTRE_SIRA.filter(t => filtreSayilar[t] > 0).map(t => {
                               const meta = FILTRE_BASLIK[t];
