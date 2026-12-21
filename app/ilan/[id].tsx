@@ -782,6 +782,26 @@ export default function IlanDetayScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
+        {/* ⛔ İptal bilgisi: satıldı/kaldırıldı + zaman + fiyat + kim sattı (ilan_iptal_sebep, Jarvis İptal kartı) */}
+        {iptalSebep && ilan?.durum === 'İptal' && !musteriGorunum && (() => {
+        const gun = (d?: string | null) => d ? String(d).split('-').reverse().join('.') : '';
+        const sebepYazi = SEBEPLER.find(([k]) => k === iptalSebep.sebep)?.[1] ?? iptalSebep.sebep;
+        const zamanYazi = ZAMANLAR.find(([k]) => k === iptalSebep.zaman)?.[1];
+        const aralik = iptalSebep.tarih_en_erken && iptalSebep.tarih_en_gec ? ` (${gun(iptalSebep.tarih_en_erken)} – ${gun(iptalSebep.tarih_en_gec)} arası)` : '';
+        const parcalar = [
+          zamanYazi ? `yaklaşık ${zamanYazi.toLowerCase()}${aralik}` : '',
+          iptalSebep.satis_fiyati > 0 ? `${(Number(iptalSebep.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml` : '',
+          iptalSebep.kim ?? '',
+        ].filter(Boolean);
+        return (
+          <View style={[styles.section, { backgroundColor: '#fef2f2', borderColor: '#fecaca', borderWidth: 1 }]}>
+            <Text style={{ fontSize: 14, color: '#991b1b', lineHeight: 22 }}>
+              ⛔ <Text style={{ fontWeight: '700' }}>{sebepYazi}</Text>{parcalar.length ? ' · ' + parcalar.join(' · ') : ''}
+            </Text>
+          </View>
+        );
+        })()}
+
         {/* Temizlenip onay bekleyen foto var → onaylamayı hatırlat */}
         {onayBekleyen > 0 && (
           <TouchableOpacity style={styles.onayUyari} onPress={() => setFiligranModal(true)} activeOpacity={0.8}>
@@ -962,26 +982,6 @@ export default function IlanDetayScreen() {
               </Text>
             </View>
           )}
-
-          {/* ⛔ İptal bilgisi: satıldı/kaldırıldı + zaman + fiyat + kim sattı (ilan_iptal_sebep, Jarvis İptal kartı) */}
-          {iptalSebep && ilan?.durum === 'İptal' && !musteriGorunum && (() => {
-            const gun = (d?: string | null) => d ? String(d).split('-').reverse().join('.') : '';
-            const sebepYazi = SEBEPLER.find(([k]) => k === iptalSebep.sebep)?.[1] ?? iptalSebep.sebep;
-            const zamanYazi = ZAMANLAR.find(([k]) => k === iptalSebep.zaman)?.[1];
-            const aralik = iptalSebep.tarih_en_erken && iptalSebep.tarih_en_gec ? ` (${gun(iptalSebep.tarih_en_erken)} – ${gun(iptalSebep.tarih_en_gec)} arası)` : '';
-            const parcalar = [
-              zamanYazi ? `yaklaşık ${zamanYazi.toLowerCase()}${aralik}` : '',
-              iptalSebep.satis_fiyati > 0 ? `${(Number(iptalSebep.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml` : '',
-              iptalSebep.kim ?? '',
-            ].filter(Boolean);
-            return (
-              <View style={[styles.section, { backgroundColor: '#fef2f2', borderColor: '#fecaca', borderWidth: 1 }]}>
-                <Text style={{ fontSize: 14, color: '#991b1b', lineHeight: 22 }}>
-                  ⛔ <Text style={{ fontWeight: '700' }}>{sebepYazi}</Text>{parcalar.length ? ' · ' + parcalar.join(' · ') : ''}
-                </Text>
-              </View>
-            );
-          })()}
 
           {/* 🚫 İtirazlar: bu ilanı istemeyenler (emlakçı notunu şişirmeden) */}
           {itirazlar.length > 0 && !musteriGorunum && (
