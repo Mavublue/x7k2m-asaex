@@ -236,7 +236,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   const [gonderiyor, setGonderiyor] = useState(false);
   const [kodAcik, setKodAcik] = useState(false);   // 🛠 Kod modu (sadece kayıtlı telefon)
   const [duzenle, setDuzenle] = useState<Record<string, any>>({});
-  const [iptalSecim, setIptalSecim] = useState<Record<string, { sebep?: string; zaman?: string; fiyat?: string }>>({}); // ilan_durum İptal kartı: neden iptal
+  const [iptalSecim, setIptalSecim] = useState<Record<string, { sebep?: string; zaman?: string; fiyat?: string; kim?: string }>>({}); // ilan_durum İptal kartı: neden iptal
   const [mesgul, setMesgul] = useState<string | null>(null);
   const [yuklendi, setYuklendi] = useState(false);
   const [popup, setPopup] = useState<any | null>(null);
@@ -657,7 +657,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         const sebep = c?.sebep ?? v.iptal_sebep;
         if (!sebep) return 'önce neden iptal edildiğini seç (Satıldı / Satıştan kaldırıldı / Bilmiyorum)';
         const fiyatTxt = c?.fiyat ?? (v.iptal_fiyat ? String(v.iptal_fiyat) : '');
-        iptal = { sebep, zaman: c?.zaman ?? v.iptal_zaman ?? null, fiyat: fiyatTxt ? parseFloat(fiyatTxt.replace(/\./g, '')) : null };
+        iptal = { sebep, zaman: c?.zaman ?? v.iptal_zaman ?? null, fiyat: fiyatTxt ? parseFloat(fiyatTxt.replace(/\./g, '')) : null, kim: (c?.kim ?? v.iptal_kim ?? '').trim() };
       }
       const { error } = await supabase.from('ilanlar').update(alan).eq('id', v.ilan_id);
       if (!error && iptal) await iptalSebepKaydetHepsi({ [v.ilan_id]: iptal });
@@ -807,6 +807,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
             const sebep = c.sebep ?? v.iptal_sebep;
             const zaman = c.zaman ?? v.iptal_zaman;
             const fiyat = c.fiyat ?? (v.iptal_fiyat ? fiyatYaz(v.iptal_fiyat).replace(/[^\d.]/g, '') : '');
+            const kim = c.kim ?? v.iptal_kim ?? '';
             const set = (patch: any) => setIptalSecim(p => ({ ...p, [kart.id]: { ...(p[kart.id] ?? {}), ...patch } }));
             const chip = (k: string, l: string, aktif: boolean, onPress: () => void) => (
               <Pressable key={k} onPress={onPress} style={{ paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: aktif ? '#E53935' : Colors.outline, backgroundColor: aktif ? 'rgba(229,57,53,0.2)' : 'transparent' }}>
@@ -829,6 +830,11 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                       onChangeText={t => set({ fiyat: t.replace(/\D/g, '').replace(/\B(?=(\d{3})+(?!\d))/g, '.') })}
                       style={{ marginTop: 8, borderWidth: 1, borderColor: Colors.outline, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: Colors.onSurface }} />
                   </>
+                )}
+                {!!sebep && (
+                  <TextInput value={kim} maxLength={300} placeholder="Kim sattı / not (opsiyonel) örn. Tuğçe sattı" placeholderTextColor="#4d6a80"
+                    onChangeText={t => set({ kim: t })}
+                    style={{ marginTop: 8, borderWidth: 1, borderColor: Colors.outline, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, fontSize: 13, color: Colors.onSurface }} />
                 )}
               </View>
             );

@@ -6,12 +6,12 @@ import IptalSebepAlani, { useIptalSebep } from './IptalSebepAlani';
 
 // İlan İPTAL'e alınırken sebep sorusu (toplu İptal: ilan ilan sorulur). Düzenleme formu: duzenle/[id].tsx
 // Kayıt: ilan_iptal_sebep (müşteri görmez). "Bilmiyorum" = soruyu geçmek. Web: IptalSebepModal.tsx
-export type IptalSecim = { sebep: string; zaman: string | null; fiyat: number | null };
+export type IptalSecim = { sebep: string; zaman: string | null; fiyat: number | null; kim?: string | null };
 export type IptalIlan = { id: string; etiket: string };
 
 export async function iptalSebepKaydetHepsi(secimler: Record<string, IptalSecim>) {
   const sonuclar = await Promise.all(Object.entries(secimler).map(([id, s]) => supabase.rpc('ilan_iptal_sebep_kaydet', {
-    p_ilan: id, p_sebep: s.sebep, p_zaman: s.sebep === 'satildi' ? s.zaman : null, p_fiyat: s.sebep === 'satildi' ? s.fiyat : null,
+    p_ilan: id, p_sebep: s.sebep, p_zaman: s.sebep === 'satildi' ? s.zaman : null, p_fiyat: s.sebep === 'satildi' ? s.fiyat : null, p_kim: s.kim ?? null,
   })));
   sonuclar.forEach(r => { if (r.error) console.error('iptal sebebi kaydedilemedi', r.error.message); });
 }

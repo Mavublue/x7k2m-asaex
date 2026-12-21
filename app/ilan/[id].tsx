@@ -36,6 +36,7 @@ import PersistentTabBar from '../../components/PersistentTabBar';
 import { Ilan } from '../../types';
 
 import { musteriSirala } from '../../lib/musteriSirala';
+import { SEBEPLER, ZAMANLAR } from '../../components/IptalSebepAlani';
 function ZoomableImage({ uri, onZoomChange }: { uri: string; onZoomChange: (z: boolean) => void }) {
   const pinchRef = useRef(null);
   const panRef = useRef(null);
@@ -255,6 +256,7 @@ export default function IlanDetayScreen() {
   // 🚫 Bu ilanı istemeyen müşteriler + sebepleri (Jarvis ilan_red kartıyla kaydedilir; 12-05)
   const [itirazlar, setItirazlar] = useState<any[]>([]);
   const [satis, setSatis] = useState<any>(null); // ilan_satis: kim kaç paraya aldı
+  const [iptalSebep, setIptalSebep] = useState<any>(null); // ilan_iptal_sebep: satıldı/kaldırıldı + zaman + fiyat + kim sattı (müşteriye gitmez)
   const [itirazAcik, setItirazAcik] = useState(false);
   const [telefon, setTelefon] = useState('');
   const [eslesModal, setEslesModal] = useState(false);
@@ -318,6 +320,8 @@ export default function IlanDetayScreen() {
       .then(({ data }) => setItirazlar(data ?? []));
     supabase.from('ilan_satis').select('satis_fiyati, tarih, musteri_id, musteriler(ad, soyad)')
       .eq('ilan_id', id).maybeSingle().then(({ data }) => setSatis(data ?? null));
+    supabase.from('ilan_iptal_sebep').select('sebep, zaman, tarih_en_erken, tarih_en_gec, satis_fiyati, kim')
+      .eq('ilan_id', id).maybeSingle().then(({ data }) => setIptalSebep(data ?? null));
   }, [id]);
 
   useEffect(() => {
@@ -958,6 +962,26 @@ export default function IlanDetayScreen() {
               </Text>
             </View>
           )}
+
+          {/* ⛔ İptal bilgisi: satıldı/kaldırıldı + zaman + fiyat + kim sattı (ilan_iptal_sebep, Jarvis İptal kartı) */}
+          {iptalSebep && ilan?.durum === 'İptal' && !musteriGorunum && (() => {
+            const gun = (d?: string | null) => d ? String(d).split('-').reverse().join('.') : '';
+            const sebepYazi = SEBEPLER.find(([k]) => k === iptalSebep.sebep)?.[1] ?? iptalSebep.sebep;
+            const zamanYazi = ZAMANLAR.find(([k]) => k === iptalSebep.zaman)?.[1];
+            const aralik = iptalSebep.tarih_en_erken && iptalSebep.tarih_en_gec ? ` (${gun(iptalSebep.tarih_en_erken)} – ${gun(iptalSebep.tarih_en_gec)} arası)` : '';
+            const parcalar = [
+              zamanYazi ? `yaklaşık ${zamanYazi.toLowerCase()}${aralik}` : '',
+              iptalSebep.satis_fiyati > 0 ? `${(Number(iptalSebep.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml` : '',
+              iptalSebep.kim ?? '',
+            ].filter(Boolean);
+            return (
+              <View style={[styles.section, { backgroundColor: '#fef2f2', borderColor: '#fecaca', borderWidth: 1 }]}>
+                <Text style={{ fontSize: 14, color: '#991b1b', lineHeight: 22 }}>
+                  ⛔ <Text style={{ fontWeight: '700' }}>{sebepYazi}</Text>{parcalar.length ? ' · ' + parcalar.join(' · ') : ''}
+                </Text>
+              </View>
+            );
+          })()}
 
           {/* 🚫 İtirazlar: bu ilanı istemeyenler (emlakçı notunu şişirmeden) */}
           {itirazlar.length > 0 && !musteriGorunum && (
