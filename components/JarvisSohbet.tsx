@@ -91,7 +91,7 @@ type Kart = {
 };
 type Komut = {
   id: string; metin: string; durum: 'bekliyor' | 'isleniyor' | 'hazir' | 'hata';
-  cevap: string | null; hata: string | null; sure_ms: number | null; created_at: string;
+  cevap: string | null; hata: string | null; sure_ms: number | null; created_at: string; adimlar?: string[] | null;
   giris_token: number | null; cikis_token: number | null;
   jarvis_kartlar: Kart[];
 };
@@ -233,6 +233,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [komutlar]);
+  const [musNo, setMusNo] = useState<Record<string, string>>({}); // cevaptaki müşteri #etiket → id
   const [musteriler, setMusteriler] = useState<Record<string, string>>({});
   const [ilanlar, setIlanlar] = useState<Record<string, IlanMini>>({});
   const [ilanNo, setIlanNo] = useState<Record<string, string>>({}); // portföy no → ilan id
@@ -410,6 +411,20 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
       </Pressable>
     );
   }
+  // "Ad Soyad #472" → tıklanınca müşteri penceresi
+  function musteriLinkle(yazi: string, key: string) {
+    const p: ReactNode[] = [];
+    let son = 0;
+    for (const m of yazi.matchAll(/(?:[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşüâîû'’.]*[ /]+){0,4}#(\d+)/g)) {
+      const id = musNo[m[1]];
+      if (!id) continue;
+      const bas = m.index ?? 0;
+      p.push(yazi.slice(son, bas), <Text key={`${key}-${bas}`} onPress={() => musteriAc(id)} style={{ color: J.mavi, fontWeight: '700', textDecorationLine: 'underline' }}>{m[0]}</Text>);
+      son = bas + m[0].length;
+    }
+    p.push(yazi.slice(son));
+    return p;
+  }
   function cevapGoster(t0: string, hata: boolean) {
     const parca: ReactNode[] = [];
     const ids: string[] = [];
@@ -419,7 +434,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     let son = 0;
     for (const m of t.matchAll(ILAN_RE)) {
       const bas = m.index ?? 0;
-      parca.push(t.slice(son, bas));
+      parca.push(...musteriLinkle(t.slice(son, bas), `m${bas}`));
       const id = ilanNo[m[1]];
       if (id) {
         if (!ids.includes(id)) ids.push(id);
@@ -427,7 +442,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
       } else parca.push(`#${m[1]}`);
       son = bas + m[0].length;
     }
-    parca.push(t.slice(son));
+    parca.push(...musteriLinkle(t.slice(son), 'son'));
     return (
       <>
         <Text style={[styles.govde, hata && { color: '#f87171' }]}>{parca}</Text>
@@ -477,7 +492,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   const yukle = useCallback(async () => {
     if (!secili) { setKomutlar([]); setYuklendi(true); return; }
     const { data } = await supabase.from('jarvis_komutlar')
-      .select('id, metin, durum, cevap, hata, sure_ms, giris_token, cikis_token, created_at, jarvis_kartlar(id, tur, musteri_id, veri, durum, duzenlendi)')
+      .select('id, metin, durum, cevap, hata, sure_ms, giris_token, cikis_token, created_at, adimlar, jarvis_kartlar(id, tur, musteri_id, veri, durum, duzenlendi)')
       .eq('sohbet_id', secili)
       .order('created_at', { ascending: true }).limit(200);
     setYuklendi(true);
@@ -495,6 +510,11 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     if (mIds.length) {
       const { data: m } = await supabase.from('musteriler').select('id, ad, soyad').in('id', mIds);
       if (m) setMusteriler(p => ({ ...p, ...Object.fromEntries(m.map(x => [x.id, [x.ad, x.soyad].filter(Boolean).join(' ')])) }));
+    }
+    const etiketler = [...new Set(liste.flatMap(k => [...(k.cevap ?? '').replace(ILAN_RE, '').matchAll(/#(\d+)/g)].map(m => m[1])))];
+    if (etiketler.length) {
+      const { data: me } = await supabase.from('musteriler').select('id, etiketler').in('etiketler', etiketler);
+      if (me) setMusNo(p => ({ ...p, ...Object.fromEntries(me.map(x => [String(x.etiketler), x.id])) }));
     }
     const ilanEkle = (il: IlanMini[] | null) => {
       if (!il?.length) return;
@@ -1155,7 +1175,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
               <View style={{ alignItems: 'center', paddingTop: 24, gap: 6 }}>
                 <Orb boyut={56} durum="bos" />
                 <Text style={[styles.govde, { fontSize: 15, fontWeight: '700', marginTop: 6 }]}>Bu ilan hakkında sor ya da söyle</Text>
-                <Text style={[styles.soluk, { fontSize: 13, textAlign: 'center' }]}>“Fiyatı 6,5 ml yap”, “Beklemeye al” gibi işler onay kartıyla gelir.</Text>
+                <Text style={[styles.soluk, { fontSize: 13, textAlign: 'center' }]}>“Fiyatı 6,5 ml yap”, “Beklemeye al” gibi yazabilirsin.</Text>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, justifyContent: 'center', marginTop: 10 }}>
                   {ILAN_ONERI.map(o => (
                     <Pressable key={o} onPress={() => komutGonder(o)} style={[styles.btn, { borderColor: J.mavi }]}>
@@ -1185,6 +1205,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                       <Text style={[styles.mono, { fontSize: 10, fontWeight: '700', letterSpacing: 2, color: J.cyan }]}>JARVIS</Text>
                     </View>
                     <View style={styles.balonJarvis}>
+                      {(k.adimlar ?? []).map((a, i) => <Text key={i} style={[styles.govde, { fontSize: 11.5, opacity: 0.6 }]}>{a}</Text>)}
                       {isliyor ? <Nabiz><Text style={[styles.govde, { color: '#fb923c', fontWeight: '600' }]}>Analiz ediyorum…</Text></Nabiz>
                         : k.durum === 'hata' ? <Text style={[styles.govde, { color: '#f87171' }]}>⚠️ Yapamadım: {k.hata ?? ''}</Text>
                         : cevapGoster(k.cevap ?? '', false)}
