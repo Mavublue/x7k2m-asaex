@@ -8,7 +8,7 @@ import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { yerelBildirimleriYenile } from '../../lib/yerelBildirim';
 import { isBotUA } from '../../lib/bot';
-import { ilgiHesapla, ilgiNeden, ilgiSon, type IlgiSatir } from '../../lib/ilgi';
+import { ilgiHesapla, ilgiNeden, ilgiOzet, ilgiSon, sureYaz, type IlgiCihaz, type IlgiSatir } from '../../lib/ilgi';
 import { cacheGet, cacheSet } from '../../lib/cache';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 import { Musteri, Ilan, MusteriNot, MusteriGorev, MusteriIstek } from '../../types';
@@ -2693,7 +2693,7 @@ function PaylasimBox({
           {!isGenel && <IlgiKutusu satirlar={ilgiHesapla(
             [...paylasimGecmisi.map(p => p.ilanlar).filter((x): x is NonNullable<typeof x> => !!x), ...ekIlanlar],
             ziyaretler, oturumlari, kartGorunum,
-          )} />}
+          )} cihazEtiket={c => cihazAdi(c.user_agent, cNo.get(c.device_id))} />}
 
           {/* Aktif Token (Genel müşteride gizli — onun yerine link listesi) */}
           {!isGenel && (aktifToken ? (() => {
@@ -3488,23 +3488,45 @@ function PaylasimListesi({ paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, 
   );
 }
 
-function IlgiKutusu({ satirlar }: { satirlar: IlgiSatir[] }) {
+function IlgiKutusu({ satirlar, cihazEtiket }: { satirlar: IlgiSatir[]; cihazEtiket: (c: IlgiCihaz) => string }) {
   const [tumu, setTumu] = useState(false);
   const [popupIlanId, setPopupIlanId] = useState<string | null>(null);
   if (satirlar.length === 0) return null;
   const liste = tumu ? satirlar : satirlar.slice(0, 5);
+  const oz = ilgiOzet(satirlar);
+  const enUzun = Math.max(1, ...satirlar.map(r => r.sure));
   return (
     <View style={{ borderWidth: 1, borderColor: 'rgba(251,146,60,0.4)', borderRadius: 10, padding: 10, gap: 8 }}>
       <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.onSurface }}>🔥 İlgilenebileceği ilanlar</Text>
+      <View style={{ flexDirection: 'row', gap: 6 }}>
+        {([[oz.ilan, 'ilan açtı'], [oz.giris, 'giriş'], [sureYaz(oz.sure), 'toplam'], [oz.cihaz, 'cihaz']] as const).map(([d, l]) => (
+          <View key={l} style={{ flex: 1, backgroundColor: Colors.surfaceContainerHigh, borderRadius: 8, paddingVertical: 6, alignItems: 'center' }}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={{ fontSize: 13, fontWeight: '700', color: Colors.onSurface }}>{d}</Text>
+            <Text style={{ fontSize: 10, color: Colors.onSurfaceVariant }}>{l}</Text>
+          </View>
+        ))}
+      </View>
       {liste.map(r => {
         const iptal = r.ilan.durum === 'İptal';
         return (
           <TouchableOpacity key={r.ilan.id} activeOpacity={0.6} onPress={() => setPopupIlanId(r.ilan.id)} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', opacity: iptal ? 0.5 : r.zayif ? 0.75 : 1 }}>
-            <HareketFoto foto={r.ilan.fotograflar?.[0]} w={64} h={50} />
+            <HareketFoto foto={r.ilan.fotograflar?.[0]} w={80} h={62} />
             <View style={{ flex: 1 }}>
               <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: Colors.onSurface }}>{r.ilan.baslik}</Text>
               <Text style={{ fontSize: 12, fontWeight: '700', color: '#fca5a5' }}>₺{Number(r.ilan.fiyat ?? 0).toLocaleString('tr-TR')}{iptal ? ' · İptal' : ''}</Text>
-              <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>{ilgiNeden(r)} · son: {ilgiSon(r.son)}</Text>
+              <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>{ilgiNeden(r)}</Text>
+              {r.sure > 0 ? (
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: Colors.surfaceContainerHigh, marginVertical: 4 }}>
+                  <View style={{ height: 4, borderRadius: 2, backgroundColor: '#fb923c', width: `${Math.max(3, (r.sure / enUzun) * 100)}%` }} />
+                </View>
+              ) : null}
+              <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>son: {ilgiSon(r.son)}{!r.zayif && r.listede > 0 ? ` · 👀 listede ${sureYaz(r.listede)}` : ''}</Text>
+              {r.cihazlar.map(c => (
+                <View key={c.device_id} style={{ flexDirection: 'row', gap: 6 }}>
+                  <Text numberOfLines={1} style={{ flex: 1, fontSize: 11, color: Colors.onSurfaceVariant }}>📱 {cihazEtiket(c)}</Text>
+                  <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>{c.giris} kez · {sureYaz(c.sure)}</Text>
+                </View>
+              ))}
             </View>
           </TouchableOpacity>
         );
