@@ -8,6 +8,7 @@ import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { yerelBildirimleriYenile } from '../../lib/yerelBildirim';
 import { isBotUA } from '../../lib/bot';
+import { ilgiHesapla, ilgiNeden, ilgiSon, type IlgiSatir } from '../../lib/ilgi';
 import { cacheGet, cacheSet } from '../../lib/cache';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 import { Musteri, Ilan, MusteriNot, MusteriGorev, MusteriIstek } from '../../types';
@@ -2688,6 +2689,12 @@ function PaylasimBox({
         <ActivityIndicator color={Colors.primary} style={{ marginVertical: 16 }} />
       ) : (
         <View style={{ gap: 12 }}>
+          {/* "Genel"de farklı kişilerin bakışları karışık → ilgi özeti çıkmaz */}
+          {!isGenel && <IlgiKutusu satirlar={ilgiHesapla(
+            [...paylasimGecmisi.map(p => p.ilanlar).filter((x): x is NonNullable<typeof x> => !!x), ...ekIlanlar],
+            ziyaretler, oturumlari, kartGorunum,
+          )} />}
+
           {/* Aktif Token (Genel müşteride gizli — onun yerine link listesi) */}
           {!isGenel && (aktifToken ? (() => {
             const ks = kalanSure(aktifToken.expires_at);
@@ -3476,6 +3483,37 @@ function PaylasimListesi({ paylasimGecmisi, ekIlanlar, ziyaretler, kartGorunum, 
           </View>
         );
       })}
+      <IlanDetayPopupModal ilanId={popupIlanId} onClose={() => setPopupIlanId(null)} />
+    </View>
+  );
+}
+
+function IlgiKutusu({ satirlar }: { satirlar: IlgiSatir[] }) {
+  const [tumu, setTumu] = useState(false);
+  const [popupIlanId, setPopupIlanId] = useState<string | null>(null);
+  if (satirlar.length === 0) return null;
+  const liste = tumu ? satirlar : satirlar.slice(0, 5);
+  return (
+    <View style={{ borderWidth: 1, borderColor: 'rgba(251,146,60,0.4)', borderRadius: 10, padding: 10, gap: 8 }}>
+      <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.onSurface }}>🔥 İlgilenebileceği ilanlar</Text>
+      {liste.map(r => {
+        const iptal = r.ilan.durum === 'İptal';
+        return (
+          <TouchableOpacity key={r.ilan.id} activeOpacity={0.6} onPress={() => setPopupIlanId(r.ilan.id)} style={{ flexDirection: 'row', gap: 10, alignItems: 'center', opacity: iptal ? 0.5 : r.zayif ? 0.75 : 1 }}>
+            <HareketFoto foto={r.ilan.fotograflar?.[0]} w={64} h={50} />
+            <View style={{ flex: 1 }}>
+              <Text numberOfLines={1} style={{ fontSize: 12, fontWeight: '700', color: Colors.onSurface }}>{r.ilan.baslik}</Text>
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#fca5a5' }}>₺{Number(r.ilan.fiyat ?? 0).toLocaleString('tr-TR')}{iptal ? ' · İptal' : ''}</Text>
+              <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>{ilgiNeden(r)} · son: {ilgiSon(r.son)}</Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+      {satirlar.length > 5 ? (
+        <TouchableOpacity onPress={() => setTumu(v => !v)} style={{ paddingVertical: 6, alignItems: 'center' }}>
+          <Text style={{ fontSize: 12, fontWeight: '700', color: '#7dd3fc' }}>{tumu ? 'Daha az göster' : `Tümünü göster (${satirlar.length})`}</Text>
+        </TouchableOpacity>
+      ) : null}
       <IlanDetayPopupModal ilanId={popupIlanId} onClose={() => setPopupIlanId(null)} />
     </View>
   );
