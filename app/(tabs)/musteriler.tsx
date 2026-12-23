@@ -3,19 +3,21 @@ import { useEffect, useState, useCallback, memo, useRef, useDeferredValue } from
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View, Text, ScrollView, TouchableOpacity,
-  StyleSheet, TextInput, ActivityIndicator, Modal, FlatList, RefreshControl,
+  StyleSheet, TextInput, ActivityIndicator, Modal, FlatList, RefreshControl, Alert,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { supabase } from '../../lib/supabase';
 import { cacheGet, cacheSet, cacheGetFast, cacheRememberUid } from '../../lib/cache';
 import { Colors, Radius, Spacing } from '../../constants/theme';
+import { reklamKaydet } from '../../components/ReklamMusteri';
 import { Musteri } from '../../types';
 
 type MusteriListe = Musteri & {
   musteri_tipi?: string | null; // DB'de musteriler tablosunda var; Musteri tipinde tanımlı değil
   musteri_iletisim?: { ad: string; telefon: string | null; tip: string | null }[];
   musteri_notlar?: { icerik: string; tarih: string }[];
+  musteri_reklam?: { gosterme: boolean } | null;
   musteri_istekler?: { tip: string | null; satilik_kiralik: string | null; butce_min: number | null; butce_max: number | null; tercih_konum: string | null }[];
 };
 import { TURKIYE, IL_LISTESI } from '../../constants/turkiye';
@@ -57,6 +59,15 @@ function etiketSayi(e: string | null): number {
 export default function MusterilerScreen() {
   const [musteriler, setMusteriler] = useState<MusteriListe[]>([]);
   const [filtered, setFiltered] = useState<MusteriListe[]>([]);
+  const [secim, setSecim] = useState<Set<string> | null>(null); // null = seçim modu kapalı
+  const secimToggle = useCallback((id: string) => setSecim(prev => { const y = new Set(prev ?? []); if (!y.delete(id)) y.add(id); return y; }), []);
+  async function secilenleriKaydet(gosterme: boolean) {
+    if (!secim?.size) return;
+    const hata = await reklamKaydet([...secim], { gosterme });
+    if (hata) { Alert.alert('Reklam', hata); return; }
+    setSecim(null);
+    fetchMusteriler();
+  }
   // Input'lar uncontrolled: controlled + ağır re-render iOS'ta hızlı yazarken imleci kaydırıyordu
   const [searchRaw, setSearch] = useState('');
   const [etiketRaw, setEtiketSearch] = useState('');
@@ -169,7 +180,7 @@ export default function MusterilerScreen() {
     const cacheKey = `panel_musteriler_${session.user.id}`;
     const { data } = await supabase
       .from('musteriler')
-      .select('*, musteri_iletisim(ad, telefon, tip), musteri_notlar(icerik, tarih), musteri_istekler(tip, satilik_kiralik, butce_min, butce_max, tercih_konum)')
+      .select('*, musteri_iletisim(ad, telefon, tip), musteri_notlar(icerik, tarih), musteri_istekler(tip, satilik_kiralik, butce_min, butce_max, tercih_konum), musteri_reklam(gosterme)')
       .order('olusturma_tarihi', { ascending: false });
     if (data) {
       setMusteriler(data as MusteriListe[]);
@@ -186,10 +197,27 @@ export default function MusterilerScreen() {
           <Text style={styles.title}>Müşteriler</Text>
           <Text style={styles.subtitle}>{filtered.length} kayıt</Text>
         </View>
-        <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/musteri/ekle' as any)}>
-          <Text style={styles.addBtnText}>+ Yeni</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', gap: 8 }}>
+          <TouchableOpacity style={[styles.addBtn, { backgroundColor: Colors.surfaceContainerHigh }]} onPress={() => setSecim(secim ? null : new Set())}>
+            <Text style={[styles.addBtnText, { color: Colors.onSurface }]}>{secim ? 'Vazgeç' : '☑ Seç'}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.addBtn} onPress={() => router.push('/musteri/ekle' as any)}>
+            <Text style={styles.addBtnText}>+ Yeni</Text>
+          </TouchableOpacity>
+        </View>
       </View>
+
+      {secim && (
+        <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginHorizontal: Spacing.md, marginBottom: 6, padding: 10, borderRadius: 10, backgroundColor: Colors.surfaceContainerHigh }}>
+          <Text style={{ flex: 1, fontSize: 13, fontWeight: '600', color: Colors.onSurface }}>{secim.size ? `${secim.size} seçildi` : 'Müşterilere dokun'}</Text>
+          <TouchableOpacity disabled={!secim.size} onPress={() => secilenleriKaydet(true)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: '#dc2626', opacity: secim.size ? 1 : 0.5 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: '#fff' }}>🚫 Reklam gösterme</Text>
+          </TouchableOpacity>
+          <TouchableOpacity disabled={!secim.size} onPress={() => secilenleriKaydet(false)} style={{ paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: Colors.surfaceContainerLow, opacity: secim.size ? 1 : 0.5 }}>
+            <Text style={{ fontSize: 12, fontWeight: '700', color: Colors.onSurface }}>↩ Göster</Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       <View style={styles.searchContainer}>
         <View style={styles.searchWrap}>
@@ -304,7 +332,8 @@ export default function MusterilerScreen() {
         <FlatList
           data={filtered}
           keyExtractor={m => m.id}
-          renderItem={({ item }) => <MusteriKart musteri={item} search={search} />}
+          extraData={secim}
+          renderItem={({ item }) => <MusteriKart musteri={item} search={search} secili={secim?.has(item.id)} onSec={secim ? secimToggle : undefined} />}
           contentContainerStyle={styles.scroll}
           showsVerticalScrollIndicator={false}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} colors={[Colors.primary]} />}
@@ -320,7 +349,7 @@ export default function MusterilerScreen() {
   );
 }
 
-const MusteriKart = memo(function MusteriKart({ musteri, search }: { musteri: MusteriListe; search: string }) {
+const MusteriKart = memo(function MusteriKart({ musteri, search, secili, onSec }: { musteri: MusteriListe; search: string; secili?: boolean; onSec?: (id: string) => void }) {
   const initials = `${musteri.ad?.[0] ?? ''}${musteri.soyad?.[0] ?? ''}`.toUpperCase();
   const q = search.trim().toLowerCase();
   const matchedEk = q ? (musteri.musteri_iletisim ?? []).filter(k =>
@@ -351,7 +380,7 @@ const MusteriKart = memo(function MusteriKart({ musteri, search }: { musteri: Mu
   const ekIstek = istekler.length > 1 ? istekler.length - 1 : 0;
 
   return (
-    <TouchableOpacity style={styles.kart} onPress={() => router.push(`/musteri/${musteri.id}` as any)} activeOpacity={0.85}>
+    <TouchableOpacity style={[styles.kart, secili && { borderWidth: 1.5, borderColor: Colors.primary }]} onPress={() => onSec ? onSec(musteri.id) : router.push(`/musteri/${musteri.id}` as any)} activeOpacity={0.85}>
       <View style={styles.kartRow}>
         <View style={[styles.avatar, { backgroundColor: avatarBg }]}>
           <Text style={styles.avatarText}>{initials || '?'}</Text>
@@ -384,6 +413,7 @@ const MusteriKart = memo(function MusteriKart({ musteri, search }: { musteri: Mu
           <View style={[styles.durumBadge, { backgroundColor: durumRenk.bg }]}>
             <Text style={[styles.durumText, { color: durumRenk.text }]}>{musteri.durum}</Text>
           </View>
+          {musteri.musteri_reklam?.gosterme ? <Text style={{ fontSize: 11, fontWeight: '700', color: '#fca5a5' }}>🚫 Reklam</Text> : null}
         </View>
       </View>
 

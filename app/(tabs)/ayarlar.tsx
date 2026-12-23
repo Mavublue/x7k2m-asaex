@@ -60,7 +60,7 @@ export default function AyarlarScreen() {
     { icon: '✨', label: 'Özellik Yönetimi', sub: 'İlan özellikleri', onPress: () => router.push('/ozellikler' as any) },
     { icon: '📱', label: 'Sosyal Medya Şablonu', sub: 'İlan paylaşım metni', onPress: () => router.push('/sosyal-medya-sablonu' as any) },
     { icon: '🛠', label: 'Esnaf Rehberi', sub: 'Bölge esnafı not defteri', onPress: () => router.push('/esnaf' as any) },
-    { icon: '🚫', label: 'Reklam Hariç', sub: 'Meta reklamlarını görmeyecekler', onPress: () => router.push('/reklam-haric' as any) },
+    { icon: '📣', label: 'Reklam', sub: 'Satın alanlar, aktifler, hariç tutulanlar', onPress: () => router.push('/reklam-haric' as any) },
     { icon: '🟢', label: 'Anlık Ziyaretler', sub: 'Şu an portföyüne bakanlar', onPress: () => router.push('/canli-ziyaretler' as any) },
     { icon: '❓', label: 'Yardım & Destek', sub: '', onPress: () => {} },
   ];

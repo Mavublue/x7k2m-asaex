@@ -16,6 +16,7 @@ import { Musteri, Ilan, MusteriNot, MusteriGorev, MusteriIstek } from '../../typ
 import R2Image from '../../components/R2Image';
 import { TURKIYE, IL_LISTESI, getMahalleGruplar } from '../../constants/turkiye';
 import { ayirTelefon, birlestirTelefon, VARSAYILAN_TELEFON_KODU } from '../../constants/telefonKodlari';
+import { ReklamKutu } from '../../components/ReklamMusteri';
 import TelefonInput from '../../components/TelefonInput';
 import PersistentTabBar from '../../components/PersistentTabBar';
 import SabitKaydetButon from '../../components/SabitKaydetButon';
@@ -1252,6 +1253,8 @@ export default function MusteriDetayScreen() {
               {musteriTipi && musteriTipi !== 'Bireysel' ? <View style={{ backgroundColor: Colors.surfaceContainerHigh, borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 }}><Text style={{ fontSize: 11, fontWeight: '700', color: Colors.onSurface }}>{musteriTipi}</Text></View> : null}
             </View>
           </View>
+
+          {!duzenle && <ReklamKutu musteriId={id as string} yenile={musteri} />}
 
           {duzenle ? (
             <>

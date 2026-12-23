@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { ReklamListeler } from '../components/ReklamMusteri';
 import TelefonInput from '../components/TelefonInput';
 import { VARSAYILAN_TELEFON_KODU, ayirTelefon, birlestirTelefon, normalizeNumara } from '../constants/telefonKodlari';
 import { Colors, Radius, Spacing } from '../constants/theme';
@@ -32,6 +33,7 @@ export default function ReklamHaricScreen() {
   const [yuklemeHata, setYuklemeHata] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [yenile, setYenile] = useState(0);
   const [acikGruplar, setAcikGruplar] = useState<Record<string, boolean>>({});
   const [limitler, setLimitler] = useState<Record<string, number>>({});
   const grupAlt = useRef<Record<string, number>>({}); // grubun alt kenarı (kaydırma konumu)
@@ -65,7 +67,7 @@ export default function ReklamHaricScreen() {
       if ((data ?? []).length < 1000) break;
     }
     const { data: durum } = await supabase.from('reklam_meta_durum')
-      .select('aktif, gonderilen, son_gonderim, son_hata').eq('user_id', user.id).maybeSingle();
+      .select('aktif, gonderilen, son_gonderim, son_hata').eq('user_id', user.id).eq('liste', 'haric').maybeSingle();
     setYuklemeHata(false);
     setKayitlar(hepsi);
     setMeta(durum as MetaDurum | null);
@@ -74,6 +76,7 @@ export default function ReklamHaricScreen() {
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
+    setYenile(n => n + 1);
     await fetchKayitlar();
     setRefreshing(false);
   }, [fetchKayitlar]);
@@ -172,8 +175,8 @@ export default function ReklamHaricScreen() {
           <Text style={styles.backBtnText}>‹</Text>
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={styles.title}>🚫 Reklam Hariç</Text>
-          <Text style={styles.subtitle}>Reklamlarını görmeyecek kişiler</Text>
+          <Text style={styles.title}>📣 Reklam</Text>
+          <Text style={styles.subtitle}>Hedef kitle ve hariç listeleri</Text>
         </View>
         <TouchableOpacity onPress={() => acModal()} style={styles.addBtn}>
           <Text style={styles.addBtnText}>＋ Ekle</Text>
@@ -208,6 +211,8 @@ export default function ReklamHaricScreen() {
         scrollEventThrottle={100}
         onScroll={e => kaydirildi(e.nativeEvent.contentOffset.y + e.nativeEvent.layoutMeasurement.height)}
       >
+        <ReklamListeler yenile={yenile} />
+        <Text style={{ fontSize: 15, fontWeight: '800', color: Colors.onSurface, marginTop: 8 }}>🚫 Diğer hariç tutulanlar</Text>
         <View style={{ padding: 12, backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg }}>
           <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}><Text style={{ fontWeight: '800', color: Colors.onSurface }}>{kayitlar.length} kişi</Text> · {metaYazi}</Text>
         </View>
