@@ -2230,6 +2230,8 @@ type NobetKural = { kod: string; ad: string; aciklama: string; aktif: boolean; o
 const kuralKod = (k: string) => (k === 'K2' ? 'K1' : k);
 function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string) => void; ilanAc: (id: string, donus?: () => void) => void; komut: (t: string) => void }) {
   const [liste, setListe] = useState<any[]>([]);
+  const [toplam, setToplam] = useState(0); // bekleyen tüm kartlar (ekrandaki değil)
+  const [adet, setAdet] = useState(20);
   const [kurallar, setKurallar] = useState<Record<string, NobetKural>>({});
   const [metin, setMetin] = useState<Record<string, string>>({});
   const [taslakAcik, setTaslakAcik] = useState<Record<string, boolean>>({});
@@ -2253,20 +2255,21 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const kartIlan = (id: string) => { setKartGizli(true); setTimeout(() => ilanAc(id, () => setKartGizli(false)), 350); };
   const kartMusteri = (id: string) => { setKartAcik(null); setTimeout(() => musteriAc(id), 350); };
   const yukle = useCallback(async () => {
-    const [{ data }, { data: k }] = await Promise.all([
+    const [{ data, count, error }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
-        .select('id, kural, baslik, gerekce, taslak, veri, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon), ilanlar(portfoy_no, fotograflar)')
-        .eq('durum', 'bekliyor').gte('created_at', new Date(Date.now() - 14 * 86400000).toISOString())
-        .order('created_at', { ascending: false }).limit(20),
+        .select('id, kural, baslik, gerekce, taslak, veri, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon, etiketler), ilanlar(portfoy_no, fotograflar)', { count: 'exact' })
+        .eq('durum', 'bekliyor')
+        .order('created_at', { ascending: false }).order('id').limit(adet),
       supabase.rpc('nobet_kural_istatistik'),
     ]);
+    if (error) return;
     setListe(data ?? []);
+    setToplam(count ?? data?.length ?? 0);
     setKurallar(Object.fromEntries(((k ?? []) as NobetKural[]).map(x => [x.kod, x])));
     // #ilan no → id, müşteri id → #etiket
     const nolar = new Set<string>(); const mids = new Set<string>();
     for (const o of data ?? []) {
       for (const m of `${o.baslik ?? ''} ${o.gerekce ?? ''}`.matchAll(/#(\d{3,6})/g)) nolar.add(m[1]);
-      if (o.musteri_id) mids.add(o.musteri_id);
       for (const m of o.veri?.musteriler ?? []) if (m?.id) mids.add(m.id);
     }
     const [{ data: il }, { data: mu }] = await Promise.all([
@@ -2274,8 +2277,8 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
       mids.size ? supabase.from('musteriler').select('id, etiketler').in('id', [...mids]) : Promise.resolve({ data: [] as any[] }),
     ]);
     setIlanNo(Object.fromEntries((il ?? []).map((x: any) => [String(x.portfoy_no), x.id])));
-    setEtk(Object.fromEntries((mu ?? []).filter((x: any) => x.etiketler).map((x: any) => [x.id, String(x.etiketler).trim()])));
-  }, []);
+    setEtk(Object.fromEntries([...(data ?? []).filter((o: any) => o.musteri_id).map((o: any) => ({ id: o.musteri_id, etiketler: o.musteriler?.etiketler })), ...(mu ?? [])].filter((x: any) => x.etiketler).map((x: any) => [x.id, String(x.etiketler).trim()])));
+  }, [adet]);
   useFocusEffect(useCallback(() => { yukle(); }, [yukle]));
   useEffect(() => {
     nobetDinleyiciler.add(yukle);
@@ -2294,7 +2297,9 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   };
   const karar = async (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
     setListe(l => l.filter(x => x.id !== id));
+    setToplam(t => Math.max(0, t - 1));
     await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
+    if (liste.length <= 1) yukle(); // ekrandakiler bitti, kalanları getir
   };
   // Kart gövdesi: ana sayfada (tam=false) ve karta basınca açılan pencerede (tam=true, altta "Ne yapıyor?" yorumu)
   const kart = (o: any, tam: boolean) => {
@@ -2422,7 +2427,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
       <View style={styles.rkBas}>
         <Text style={{ fontSize: 14 }}>🛡</Text>
         <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>NÖBETÇİ</Text>
-        <Text style={[styles.mono, styles.rkSayi]}>{liste.length}</Text>
+        <Text style={[styles.mono, styles.rkSayi]}>{liste.length < toplam ? `${liste.length} / ${toplam}` : toplam}</Text>
         <Text style={[styles.rkLink, { marginLeft: 'auto', fontSize: 12 }]} onPress={() => setKuralAcik(true)}>Kurallar</Text>
       </View>
       <Modal visible={!!acikKart && !kartGizli} transparent animationType="fade" onRequestClose={() => setKartAcik(null)}>
@@ -2442,6 +2447,11 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
           {kart(o, false)}
         </Pressable>
       ))}
+      {liste.length < toplam && (
+        <Pressable onPress={() => setAdet(a => a + 20)} style={{ paddingVertical: 14, alignItems: 'center' }}>
+          <Text style={[styles.rkLink, { fontSize: 13.5, fontWeight: '700' }]}>Devamını göster ({toplam - liste.length} kart daha)</Text>
+        </Pressable>
+      )}
     </View>
   );
 }
