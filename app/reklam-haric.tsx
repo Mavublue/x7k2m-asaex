@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator,
@@ -22,6 +22,7 @@ type Kisi = {
 
 type MetaDurum = { aktif: boolean; gonderilen: string[]; son_gonderim: string | null; son_hata: string | null };
 
+const SAYFA = 30; // açılan grupta kaydırdıkça eklenen kişi sayısı
 const HAZIR_GRUPLAR = ['Emlakçı', 'Yakın Çevre', 'Diğer'];
 const adSoyad = (k: Kisi) => [k.isim, k.soyisim].filter(Boolean).join(' ');
 
@@ -31,7 +32,9 @@ export default function ReklamHaricScreen() {
   const [yuklemeHata, setYuklemeHata] = useState(false);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [kapaliGruplar, setKapaliGruplar] = useState<Record<string, boolean>>({});
+  const [acikGruplar, setAcikGruplar] = useState<Record<string, boolean>>({});
+  const [limitler, setLimitler] = useState<Record<string, number>>({});
+  const grupAlt = useRef<Record<string, number>>({}); // grubun alt kenarı (kaydırma konumu)
 
   const [modal, setModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -142,6 +145,16 @@ export default function ReklamHaricScreen() {
     .map(g => ({ grup: g, items: filtreli.filter(k => k.grup === g) }))
     .filter(x => x.items.length > 0);
 
+  // Açık grubun sonuna yaklaşınca sıradaki parçayı ekle
+  function kaydirildi(ekranAlt: number) {
+    for (const { grup: g, items } of grupluGoster) {
+      const limit = limitler[g] ?? SAYFA;
+      if ((q || acikGruplar[g]) && items.length > limit && ekranAlt + 400 > (grupAlt.current[g] ?? Infinity)) {
+        setLimitler(prev => ({ ...prev, [g]: limit + SAYFA }));
+      }
+    }
+  }
+
   const kaydetDisabled = kaydediliyor || !telNumara;
 
   if (loading) {
@@ -192,6 +205,8 @@ export default function ReklamHaricScreen() {
         contentContainerStyle={{ padding: Spacing.lg, gap: 12, paddingBottom: 40 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
         keyboardShouldPersistTaps="handled"
+        scrollEventThrottle={100}
+        onScroll={e => kaydirildi(e.nativeEvent.contentOffset.y + e.nativeEvent.layoutMeasurement.height)}
       >
         <View style={{ padding: 12, backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg }}>
           <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}><Text style={{ fontWeight: '800', color: Colors.onSurface }}>{kayitlar.length} kişi</Text> · {metaYazi}</Text>
@@ -203,15 +218,17 @@ export default function ReklamHaricScreen() {
             </Text>
           </View>
         ) : grupluGoster.map(({ grup: g, items }) => {
-          const kapali = !q && kapaliGruplar[g];
+          const kapali = !q && !acikGruplar[g];
+          const limit = limitler[g] ?? SAYFA;
           return (
-            <View key={g} style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: Radius.lg, overflow: 'hidden' }}>
-              <TouchableOpacity onPress={() => setKapaliGruplar(prev => ({ ...prev, [g]: !prev[g] }))}
+            <View key={g} onLayout={e => { grupAlt.current[g] = e.nativeEvent.layout.y + e.nativeEvent.layout.height; }}
+              style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: Radius.lg, overflow: 'hidden' }}>
+              <TouchableOpacity onPress={() => setAcikGruplar(prev => ({ ...prev, [g]: !prev[g] }))}
                 style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, backgroundColor: Colors.surfaceContainerHigh }}>
                 <Text style={{ fontSize: 14, fontWeight: '800', color: Colors.onSurface }}>{g} <Text style={{ color: Colors.onSurfaceVariant, fontWeight: '600' }}>({items.length})</Text></Text>
                 <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant }}>{kapali ? '▸' : '▾'}</Text>
               </TouchableOpacity>
-              {!kapali && items.map(k => (
+              {!kapali && items.slice(0, limit).map(k => (
                 <View key={k.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderTopWidth: 1, borderTopColor: Colors.surfaceContainerLow }}>
                   <View style={{ flex: 1 }}>
                     <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{adSoyad(k) || '—'}</Text>
