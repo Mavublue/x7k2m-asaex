@@ -554,6 +554,18 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     return () => clearInterval(t);
   }, [calisiyor, yukle]);
 
+  // ■ Durdur: çalışan + sırada bekleyen komutlar; yapılmış kayıtlar kalır, Jarvis cevabında söyler
+  const [durduruluyor, setDurduruluyor] = useState(false);
+  useEffect(() => { if (!calisiyor) setDurduruluyor(false); }, [calisiyor]);
+  async function durdur() {
+    setDurduruluyor(true);
+    for (const k of komutlar.filter(x => x.durum === 'bekliyor' || x.durum === 'isleniyor').reverse()) {
+      const { error } = await supabase.rpc('jarvis_durdur', { p_id: k.id });
+      if (error) { setDurduruluyor(false); Alert.alert('Durdurulamadı', error.message); return; }
+    }
+    await yukle();
+  }
+
   async function komutGonder(yazi: string) {
     let t = yazi.trim();
     if (!t || gonderiyor) return;
@@ -1322,6 +1334,12 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
               placeholder={ilanModu ? `#${ilan!.portfoy_no ?? ''} hakkında yaz…` : secIlan ? `#${secIlan.no} hakkında yaz…` : "Jarvis'e yaz…"}
               onFocus={() => setOdak(true)} onBlur={() => setOdak(false)}
               multiline style={{ flex: 1, minHeight: 40, maxHeight: 120, color: J.yazi, fontSize: 15, paddingVertical: 8 }} />
+            {calisiyor && (
+              <Pressable onPress={durdur} disabled={durduruluyor} hitSlop={6}
+                style={{ height: 40, justifyContent: 'center', paddingHorizontal: 10, marginRight: 6, borderRadius: 12, borderWidth: 1, borderColor: 'rgba(248,113,113,0.5)', backgroundColor: 'rgba(248,113,113,0.12)', opacity: durduruluyor ? 0.6 : 1 }}>
+                <Text style={{ color: '#fca5a5', fontSize: 13, fontWeight: '700' }}>{durduruluyor ? 'Duruyor…' : '■ Durdur'}</Text>
+              </Pressable>
+            )}
             <GonderBtn aktif={!!metin.trim() && !gonderiyor} yukleniyor={gonderiyor} onPress={() => komutGonder(metin)} />
           </View>
         </View>
