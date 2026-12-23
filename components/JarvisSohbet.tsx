@@ -11,6 +11,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as SecureStore from 'expo-secure-store';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { notParcala } from '../lib/notIlan';
 import { SEBEPLER, ZAMANLAR } from './IptalSebepAlani';
 import { iptalSebepKaydetHepsi, type IptalSecim } from './IptalSebepModal';
 import R2Image from './R2Image';
@@ -385,6 +386,14 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
   // Soru kartı seçeneğindeki / karttaki müşterinin kısa detayı (web'deki popup ile aynı veri)
   // ── İlan: kapak + başlık; basınca özet pencere ──
+  // Müşteri penceresindeki notta geçen ilan numarası → ilan penceresi (iOS iki Modal'ı üst üste açmaz: müşteri kapanır, ilan kapanınca geri gelir)
+  async function notIlanAc(no: string) {
+    const { data } = await supabase.from('ilanlar').select('id').eq('portfoy_no', no).maybeSingle();
+    if (!data?.id) { Alert.alert('Bulunamadı', `#${no} numaralı ilan yok.`); return; }
+    const onceki = popup;
+    setPopup(null);
+    setTimeout(() => ilanAc(data.id, () => setPopup(onceki)), 350);
+  }
   async function ilanAc(id: string, donus?: () => void) {
     Keyboard.dismiss();
     ilanDonus.current = donus ?? null; // ilan penceresi kapanınca geri açılacak pencere (ör. Bakış akışı)
@@ -1520,7 +1529,8 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                     {popup.notlar.length === 0 ? <Text style={styles.soluk}>Not yok.</Text> : popup.notlar.map((n: any) => (
                       <View key={n.id} style={styles.not}>
                         {!!n.tarih && <Text style={[styles.mono, { fontSize: 11, fontWeight: '600', color: '#fbbf24', marginBottom: 3 }]}>{tarihYaz(n.tarih, true)}</Text>}
-                        <Text style={{ fontSize: 13, lineHeight: 19, color: '#fde68a' }}>{n.icerik}</Text>
+                        <Text style={{ fontSize: 13, lineHeight: 19, color: '#fde68a' }}>{notParcala(n.icerik ?? '').map((p, i) => p.no
+                          ? <Text key={i} style={styles.rkLink} onPress={() => notIlanAc(p.no!)}>{p.t}</Text> : p.t)}</Text>
                       </View>
                     ))}
                   </View>
