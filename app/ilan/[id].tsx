@@ -978,7 +978,8 @@ export default function IlanDetayScreen() {
           {satis && !musteriGorunum && (
             <View style={[styles.section, { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', borderWidth: 1 }]}>
               <Text style={{ fontSize: 14, color: '#065f46' }}>
-                💰 <Text style={{ fontWeight: '700' }}>{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
+                💰 <Text style={[{ fontWeight: '700' }, satis.musteri_id && satis.musteriler && { color: '#1d4ed8', textDecorationLine: 'underline' }]}
+                  onPress={satis.musteri_id && satis.musteriler ? () => router.push(`/musteri/${satis.musteri_id}` as any) : undefined}>{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
               </Text>
             </View>
           )}
