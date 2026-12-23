@@ -13,7 +13,15 @@ export type ReklamMusteri = {
 };
 type Alan = { gosterme?: boolean; baska_aldi?: boolean | null; tur?: string[] | null };
 const TURLER = ['Villa', 'Daire'] as const;
-const PARCA = 30;
+type Tur = (typeof TURLER)[number];
+const varMi = (m: ReklamMusteri, t: Tur) => (t === 'Villa' ? m.villa : m.daire);
+
+/** Villa/Daire butonu ne yazar. Aktif: ikisi birden seçilebilir, en az biri kalır. Satın alan: tek tür. */
+function turAlani(m: ReklamMusteri, t: Tur): Alan | null {
+  if (!m.aktif) return m.kimden === 'benden' ? { tur: [t] } : { baska_aldi: true, tur: [t] };
+  const yeni = TURLER.filter(x => varMi(m, x) !== (x === t));
+  return yeni.length ? { tur: yeni } : null;
+}
 
 /** Seçilen müşterilere yazar; hata varsa mesaj döner */
 export async function reklamKaydet(ids: string[], alan: Alan): Promise<string | null> {
@@ -59,13 +67,7 @@ export function ReklamKutu({ musteriId, yenile }: { musteriId: string; yenile?: 
   const yazi = m.aldi
     ? `💰 Satın aldı (${m.kimden === 'benden' ? 'senden' : 'başka yerden'})${tur ? `: ${tur}` : ''}`
     : '';
-  // Aktif: istekten dolu gelir, elle değişir, ikisi birden seçilebilir (en az biri kalır). Satın alan: tek tür.
-  function turSec(t: 'Villa' | 'Daire') {
-    if (!m) return;
-    if (!m.aktif) { yaz(m.kimden === 'benden' ? { tur: [t] } : { baska_aldi: true, tur: [t] }); return; }
-    const yeni = TURLER.filter(x => (x === 'Villa' ? m.villa : m.daire) !== (x === t));
-    if (yeni.length) yaz({ tur: yeni });
-  }
+  const turSec = (t: Tur) => { const alan = turAlani(m, t); if (alan) yaz(alan); };
 
   return (
     <View style={{ backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, padding: 12, gap: 8, marginBottom: 12 }}>
@@ -88,14 +90,11 @@ export function ReklamKutu({ musteriId, yenile }: { musteriId: string; yenile?: 
   );
 }
 
-/** Reklam ekranı: hesaplanan listeler. yenile değişince tekrar çeker */
-export function ReklamListeler({ yenile }: { yenile?: unknown }) {
+/** Reklam ekranının listeleri. Hata olursa mesaj döner, eski liste ekranda kalır */
+export function useReklamListe(yenile?: unknown) {
   const [liste, setListe] = useState<ReklamMusteri[] | null>(null);
-  const [acik, setAcik] = useState<Record<string, boolean>>({});
-  const [limit, setLimit] = useState<Record<string, number>>({});
   const [mesgul, setMesgul] = useState('');
   const [hata, setHata] = useState('');
-
   const getir = useCallback(async () => {
     const { data, error } = await supabase.rpc('reklam_listeleri');
     if (error) { setHata('Listeler yüklenemedi, aşağı çekip yenile.'); return; }
@@ -103,72 +102,49 @@ export function ReklamListeler({ yenile }: { yenile?: unknown }) {
     setListe(data as ReklamMusteri[]);
   }, []);
   useEffect(() => { getir(); }, [getir, yenile]);
-
-  async function yaz(id: string, alan: Alan) {
+  const yaz = useCallback(async (id: string, alan: Alan) => {
     setMesgul(id);
     const h = await reklamKaydet([id], alan);
     if (h) Alert.alert('Reklam', h); else await getir();
     setMesgul('');
-  }
+  }, [getir]);
+  return { liste, mesgul, hata, yaz };
+}
 
-  if (!liste) return <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{hata || 'Listeler yükleniyor...'}</Text>;
-
-  const bolumler: { key: string; baslik: string; aciklama: string; items: ReklamMusteri[] }[] = [
-    { key: 'av', baslik: '🏡 Satın aldı: Villa', aciklama: 'Benzer kitle kaynağı. Kendileri reklamı görmez.', items: liste.filter(m => m.aldi && m.villa) },
-    { key: 'ad', baslik: '🏢 Satın aldı: Daire', aciklama: 'Benzer kitle kaynağı. Kendileri reklamı görmez.', items: liste.filter(m => m.aldi && m.daire) },
-    { key: 'kv', baslik: '🔎 Aktif: Villa', aciklama: 'Durumu Aktif, villa arayanlar.', items: liste.filter(m => m.aktif && m.villa) },
-    { key: 'kd', baslik: '🔎 Aktif: Daire', aciklama: 'Durumu Aktif, daire arayanlar.', items: liste.filter(m => m.aktif && m.daire) },
-    { key: 'g', baslik: '🚫 Reklam gösterme: müşteriler', aciklama: 'Senin seçtiklerin. Eklemek için: Müşteriler → ☑ Seç.', items: liste.filter(m => m.gosterme) },
-    { key: 'b', baslik: '❓ Türü belli olmayanlar', aciklama: 'Villa mı daire mi seçersen listesine girer.', items: liste.filter(m => m.belirsiz) },
-    { key: 'a', baslik: '💡 Satın almış olabilir', aciklama: 'Notunda "aldı / almış" geçiyor. Sen onaylamadan listeye girmez.', items: liste.filter(m => m.aday) },
-  ].filter(b => b.items.length > 0 || !['b', 'a'].includes(b.key));
-
+/** Tek müşteri satırı. soru: cevap bekleyen satır (tür ya da "satın aldı mı") */
+export function MusteriSatir({ m, mesgul, yaz, soru, sag, ilk }: {
+  m: ReklamMusteri; mesgul: string; yaz: (id: string, alan: Alan) => void; soru?: 'tur' | 'aldi'; sag?: 'tur' | 'goster'; ilk?: boolean;
+}) {
+  const kapali = !!mesgul;
+  const alt = [
+    m.telefonVar ? m.telefon : "⚠️ Telefon yok, Meta'ya gidemez",
+    m.aldi && (m.kimden === 'benden' ? 'Senden aldı' : 'Başka yerden aldı'),
+    m.gosterme && sag !== 'goster' && '🚫 Reklam gösterilmiyor',
+  ].filter(Boolean).join(' · ');
   return (
-    <View style={{ gap: 10 }}>
-      {hata ? <Text style={{ fontSize: 13, color: '#fca5a5' }}>{hata}</Text> : null}
-      {bolumler.map(b => {
-        const n = limit[b.key] ?? PARCA;
-        return (
-          <View key={b.key} style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: Radius.lg, overflow: 'hidden' }}>
-            <TouchableOpacity onPress={() => setAcik(p => ({ ...p, [b.key]: !p[b.key] }))}
-              style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: Colors.surfaceContainerHigh }}>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 14, fontWeight: '800', color: Colors.onSurface }}>{b.baslik} <Text style={{ color: Colors.onSurfaceVariant, fontWeight: '600' }}>({b.items.length})</Text></Text>
-                <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>{b.aciklama}</Text>
-              </View>
-              <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant }}>{acik[b.key] ? '▾' : '▸'}</Text>
-            </TouchableOpacity>
-            {acik[b.key] && b.items.slice(0, n).map(m => (
-              <View key={m.id} style={{ padding: 12, gap: 8, borderTopWidth: 1, borderTopColor: Colors.surfaceContainerLow, opacity: mesgul === m.id ? 0.5 : 1 }}>
-                <TouchableOpacity onPress={() => router.push(`/musteri/${m.id}` as any)}>
-                  <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{m.ad}{m.etiket ? <Text style={{ color: Colors.onSurfaceVariant }}> #{m.etiket}</Text> : null}</Text>
-                  <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>
-                    {m.telefonVar ? m.telefon : "⚠️ Telefon yok, Meta'ya gidemez"}
-                    {m.aldi ? ` · ${m.kimden === 'benden' ? 'senden aldı' : 'başka yerden aldı'}` : ''}
-                    {m.gosterme && b.key !== 'g' ? ' · 🚫 reklam gösterilmiyor' : ''}
-                  </Text>
-                  {b.key === 'a' ? <Text style={{ fontSize: 13, color: Colors.onSurface, marginTop: 4 }}>{m.aday}</Text> : null}
-                </TouchableOpacity>
-                {['a', 'b', 'g'].includes(b.key) && (
-                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                    {b.key !== 'g' && TURLER.map(t => (
-                      <Btn key={t} disabled={!!mesgul} yazi={b.key === 'a' ? `${t} aldı` : t} onPress={() => yaz(m.id, b.key === 'a' ? { baska_aldi: true, tur: [t] } : { tur: [t] })} />
-                    ))}
-                    {b.key === 'b' && m.aktif && <Btn disabled={!!mesgul} yazi="İkisi de" onPress={() => yaz(m.id, { tur: [...TURLER] })} />}
-                    {b.key === 'a' && <Btn disabled={!!mesgul} yazi="Almadı" onPress={() => yaz(m.id, { baska_aldi: false })} />}
-                    {b.key === 'g' && <Btn disabled={!!mesgul} yazi="↩ Göster" onPress={() => yaz(m.id, { gosterme: false })} />}
-                  </View>
-                )}
-              </View>
-            ))}
-            {acik[b.key] && b.items.length > n && (
-              <TouchableOpacity onPress={() => setLimit(p => ({ ...p, [b.key]: n + PARCA }))} style={{ padding: 12, alignItems: 'center' }}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#60a5fa' }}>Devamını göster ({b.items.length - n})</Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        );
-      })}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: 12, borderTopWidth: ilk ? 0 : 1, borderTopColor: Colors.surfaceContainerHigh, opacity: mesgul === m.id ? 0.5 : 1 }}>
+      <TouchableOpacity onPress={() => router.push(`/musteri/${m.id}` as any)} style={{ flexGrow: 1, flexShrink: 1, flexBasis: 150 }}>
+        <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{m.ad}{m.etiket ? <Text style={{ color: Colors.onSurfaceVariant }}> #{m.etiket}</Text> : null}</Text>
+        <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>{alt}</Text>
+        {soru === 'aldi' ? <Text style={{ fontSize: 13, color: Colors.onSurface, marginTop: 4 }}>{m.aday}</Text> : null}
+      </TouchableOpacity>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+        {soru === 'aldi' && <>
+          {TURLER.map(t => <Btn key={t} disabled={kapali} yazi={`${t} aldı`} onPress={() => yaz(m.id, { baska_aldi: true, tur: [t] })} />)}
+          <Btn disabled={kapali} yazi="Almadı" onPress={() => yaz(m.id, { baska_aldi: false })} />
+        </>}
+        {soru === 'tur' && <>
+          {TURLER.map(t => <Btn key={t} disabled={kapali} yazi={t} onPress={() => yaz(m.id, { tur: [t] })} />)}
+          {m.aktif && <Btn disabled={kapali} yazi="İkisi de" onPress={() => yaz(m.id, { tur: [...TURLER] })} />}
+        </>}
+        {sag === 'tur' && <>
+          {m.aktif && m.elle && <Btn disabled={kapali} yazi="↩ İsteğe göre" onPress={() => yaz(m.id, { tur: null })} />}
+          {TURLER.filter(t => !m.satisli || varMi(m, t)).map(t => ( // satış kaydından gelen tür değişmez
+            <Btn key={t} disabled={kapali || m.satisli} secili={varMi(m, t)} yazi={`${varMi(m, t) ? '✓ ' : ''}${t}`} onPress={() => { const alan = turAlani(m, t); if (alan) yaz(m.id, alan); }} />
+          ))}
+        </>}
+        {sag === 'goster' && <Btn disabled={kapali} yazi="↩ Göster" onPress={() => yaz(m.id, { gosterme: false })} />}
+      </View>
     </View>
   );
 }

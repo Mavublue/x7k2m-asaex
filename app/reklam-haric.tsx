@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo } from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   View, Text, ScrollView, TouchableOpacity, StyleSheet, ActivityIndicator,
@@ -7,7 +7,7 @@ import {
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
 import { KaynakSonuc } from '../components/KaynakSecici';
-import { ReklamListeler } from '../components/ReklamMusteri';
+import { MusteriSatir, useReklamListe, type ReklamMusteri } from '../components/ReklamMusteri';
 import TelefonInput from '../components/TelefonInput';
 import { VARSAYILAN_TELEFON_KODU, ayirTelefon, birlestirTelefon, normalizeNumara } from '../constants/telefonKodlari';
 import { Colors, Radius, Spacing } from '../constants/theme';
@@ -22,9 +22,11 @@ type Kisi = {
   created_at: string;
 };
 
-type MetaDurum = { aktif: boolean; gonderilen: string[]; son_gonderim: string | null; son_hata: string | null };
+type MetaDurum = { liste: string; aktif: boolean; son_hata: string | null };
+type Sekme = 'arayan' | 'alan' | 'gosterme' | 'sonuc';
+const kucuk = (t: string) => t.toLocaleLowerCase('tr');
 
-const SAYFA = 30; // açılan grupta kaydırdıkça eklenen kişi sayısı
+const SAYFA = 30; // kaydırdıkça eklenen kişi sayısı
 const HAZIR_GRUPLAR = ['Emlakçı', 'Yakın Çevre', 'Diğer'];
 const adSoyad = (k: Kisi) => [k.isim, k.soyisim].filter(Boolean).join(' ');
 
@@ -35,9 +37,11 @@ export default function ReklamHaricScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [yenile, setYenile] = useState(0);
-  const [acikGruplar, setAcikGruplar] = useState<Record<string, boolean>>({});
-  const [limitler, setLimitler] = useState<Record<string, number>>({});
-  const grupAlt = useRef<Record<string, number>>({}); // grubun alt kenarı (kaydırma konumu)
+  const [sekme, setSekme] = useState<Sekme>('arayan');
+  const [suz, setSuz] = useState('Hepsi');
+  const [soruAcik, setSoruAcik] = useState(false);
+  const [limit, setLimit] = useState(SAYFA);
+  const { liste, mesgul, hata: listeHata, yaz } = useReklamListe(yenile);
 
   const [modal, setModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -47,7 +51,7 @@ export default function ReklamHaricScreen() {
   const [telKod, setTelKod] = useState(VARSAYILAN_TELEFON_KODU);
   const [telNumara, setTelNumara] = useState('');
   const [hata, setHata] = useState('');
-  const [meta, setMeta] = useState<MetaDurum | null>(null);
+  const [meta, setMeta] = useState<MetaDurum[]>([]);
   const [notlar, setNotlar] = useState('');
   const [kaydediliyor, setKaydediliyor] = useState(false);
 
@@ -68,10 +72,10 @@ export default function ReklamHaricScreen() {
       if ((data ?? []).length < 1000) break;
     }
     const { data: durum } = await supabase.from('reklam_meta_durum')
-      .select('aktif, gonderilen, son_gonderim, son_hata').eq('user_id', user.id).eq('liste', 'haric').maybeSingle();
+      .select('liste, aktif, son_hata').eq('user_id', user.id);
     setYuklemeHata(false);
     setKayitlar(hepsi);
-    setMeta(durum as MetaDurum | null);
+    setMeta((durum as MetaDurum[] | null) ?? []);
     setLoading(false);
   }, []);
 
@@ -133,35 +137,60 @@ export default function ReklamHaricScreen() {
     ]);
   }
 
-  const q = search.trim().toLocaleLowerCase('tr');
+  const q = kucuk(search.trim());
   const qTel = /^[\d\s()+-]+$/.test(q) ? normalizeNumara('+90', q) : '';
-  const filtreli = q
-    ? kayitlar.filter(k => `${k.grup} ${adSoyad(k)} ${k.notlar ?? ''}`.toLocaleLowerCase('tr').includes(q) || (!!qTel && k.telefon.includes(qTel)))
-    : kayitlar;
+  const uyar = (yazi: string, telefon: string | null) => !q || kucuk(yazi).includes(q) || (!!qTel && !!telefon?.includes(qTel));
+  const musteriUyar = (m: ReklamMusteri) => uyar(`${m.ad} #${m.etiket ?? ''}`, m.telefon);
   const secenekler = Array.from(new Set([...HAZIR_GRUPLAR, ...gruplar]));
-  const metaYazi = !meta?.aktif
-    ? '⏸ Meta bağlantısı beklemede. Kayıtlar burada birikir, bağlanınca hepsi gönderilir.'
-    : meta.son_hata
-      ? `⚠️ Meta'ya gönderilemedi: ${meta.son_hata}`
-      : `✅ Meta'ya bağlı: ${meta.gonderilen.length} numara gönderildi. Değişiklikler birkaç dakikada gider.`;
 
-  const grupluGoster = gruplar
-    .map(g => ({ grup: g, items: filtreli.filter(k => k.grup === g) }))
-    .filter(x => x.items.length > 0);
+  const tum = liste ?? [];
+  const arayan = tum.filter(m => m.aktif && (m.villa || m.daire));
+  const alan = tum.filter(m => m.aldi && (m.villa || m.daire));
+  const gosterme = tum.filter(m => m.gosterme);
+  const turSorusu = tum.filter(m => m.belirsiz && (sekme === 'alan' ? m.aldi : m.aktif));
+  const aldiSorusu = sekme === 'alan' ? tum.filter(m => m.aday) : [];
+  const soruSayisi = sekme === 'arayan' || sekme === 'alan' ? turSorusu.length + aldiSorusu.length : 0;
 
-  // Açık grubun sonuna yaklaşınca sıradaki parçayı ekle
-  function kaydirildi(ekranAlt: number) {
-    for (const { grup: g, items } of grupluGoster) {
-      const limit = limitler[g] ?? SAYFA;
-      if ((q || acikGruplar[g]) && items.length > limit && ekranAlt + 400 > (grupAlt.current[g] ?? Infinity)) {
-        setLimitler(prev => ({ ...prev, [g]: limit + SAYFA }));
-      }
-    }
+  const sekmeler: { key: Sekme; ad: string; sayi?: number }[] = [
+    { key: 'arayan', ad: '🔎 Arayanlar', sayi: arayan.length },
+    { key: 'alan', ad: '💰 Satın alanlar', sayi: alan.length },
+    { key: 'gosterme', ad: '🚫 Gösterme', sayi: gosterme.length + kayitlar.length },
+    { key: 'sonuc', ad: '📊 Sonuçlar' },
+  ];
+  const aciklama = {
+    arayan: 'Durumu Aktif olup villa ya da daire arayan müşterilerin.',
+    alan: 'Ev almış müşterilerin. Reklamını görmezler, onlara benzeyenleri bulmak için kullanılır.',
+    gosterme: 'Reklamını görmeyecek kişiler. Müşteri eklemek için: Müşteriler → ☑ Seç.',
+    sonuc: 'Müşterilerin nereden geldi, ne oldu.',
+  }[sekme];
+
+  const kaynak = sekme === 'alan' ? alan : arayan;
+  const suzgecler: { ad: string; sayi: number }[] = sekme === 'gosterme'
+    ? [{ ad: 'Hepsi', sayi: gosterme.length + kayitlar.length }, { ad: 'Müşterilerim', sayi: gosterme.length }, ...gruplar.map(g => ({ ad: g, sayi: kayitlar.filter(k => k.grup === g).length }))]
+    : [{ ad: 'Hepsi', sayi: kaynak.length }, { ad: 'Villa', sayi: kaynak.filter(m => m.villa).length }, { ad: 'Daire', sayi: kaynak.filter(m => m.daire).length }];
+  const suzgec = suzgecler.some(f => f.ad === suz) ? suz : 'Hepsi'; // son kişi silinince grup kaybolabilir
+
+  const musteriler = sekme === 'gosterme'
+    ? (suzgec === 'Hepsi' || suzgec === 'Müşterilerim' ? gosterme : []).filter(musteriUyar)
+    : kaynak.filter(m => (suzgec === 'Hepsi' || (suzgec === 'Villa' ? m.villa : m.daire)) && musteriUyar(m));
+  const kisiler = sekme === 'gosterme' && suzgec !== 'Müşterilerim'
+    ? kayitlar.filter(k => (suzgec === 'Hepsi' || k.grup === suzgec) && uyar(`${k.grup} ${adSoyad(k)} ${k.notlar ?? ''}`, k.telefon))
+    : [];
+  const toplam = musteriler.length + kisiler.length;
+
+  const metaHata = meta.find(d => d.son_hata)?.son_hata;
+  const metaBagli = meta.some(d => d.aktif);
+  function sekmeSec(k: Sekme) { setSekme(k); setSuz('Hepsi'); setSoruAcik(false); setLimit(SAYFA); }
+
+
+  // Listenin sonuna yaklaşınca sıradaki parçayı ekle
+  function kaydirildi(kalan: number) {
+    if (kalan < 400 && toplam > limit) setLimit(l => l + SAYFA);
   }
 
   const kaydetDisabled = kaydediliyor || !telNumara;
 
-  if (loading) {
+  if (loading || (!liste && !listeHata)) {
     return (
       <SafeAreaView style={styles.container}>
         <View style={styles.center}><ActivityIndicator color={Colors.primary} /></View>
@@ -177,32 +206,15 @@ export default function ReklamHaricScreen() {
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
           <Text style={styles.title}>📣 Reklam</Text>
-          <Text style={styles.subtitle}>Hedef kitle ve hariç listeleri</Text>
+          <Text style={{ fontSize: 12, fontWeight: '600', marginTop: 2, color: metaHata ? '#f87171' : metaBagli ? '#22c55e' : Colors.onSurfaceVariant }}>
+            {metaHata ? "⚠️ Meta'ya gönderilemedi" : metaBagli ? "● Meta'ya bağlı" : 'Meta bağlantısı beklemede'}
+          </Text>
         </View>
-        <TouchableOpacity onPress={() => acModal()} style={styles.addBtn}>
-          <Text style={styles.addBtnText}>＋ Ekle</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Arama */}
-      <View style={{ paddingHorizontal: Spacing.lg, paddingVertical: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, paddingHorizontal: 12 }}>
-          <Text style={{ fontSize: 14, color: Colors.onSurfaceVariant, marginRight: 6 }}>🔍</Text>
-          <TextInput
-            style={{ flex: 1, fontSize: 14, color: Colors.onSurface, paddingVertical: 10 }}
-            placeholder="Grup, isim, telefon veya not ara..."
-            placeholderTextColor={Colors.outlineVariant}
-            value={search}
-            onChangeText={setSearch}
-            autoCapitalize="none"
-            returnKeyType="search"
-          />
-          {search.length > 0 && (
-            <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}>
-              <Text style={{ fontSize: 16, color: Colors.onSurfaceVariant }}>×</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        {sekme === 'gosterme' && (
+          <TouchableOpacity onPress={() => acModal()} style={styles.addBtn}>
+            <Text style={styles.addBtnText}>＋ Kişi ekle</Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <ScrollView
@@ -210,55 +222,85 @@ export default function ReklamHaricScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={Colors.primary} />}
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={100}
-        onScroll={e => kaydirildi(e.nativeEvent.contentOffset.y + e.nativeEvent.layoutMeasurement.height)}
+        onScroll={({ nativeEvent: e }) => kaydirildi(e.contentSize.height - e.contentOffset.y - e.layoutMeasurement.height)}
       >
-        <KaynakSonuc yenile={yenile} />
-        <ReklamListeler yenile={yenile} />
-        <Text style={{ fontSize: 15, fontWeight: '800', color: Colors.onSurface, marginTop: 8 }}>🚫 Diğer hariç tutulanlar</Text>
-        <View style={{ padding: 12, backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg }}>
-          <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}><Text style={{ fontWeight: '800', color: Colors.onSurface }}>{kayitlar.length} kişi</Text> · {metaYazi}</Text>
-        </View>
-        {grupluGoster.length === 0 ? (
-          <View style={{ padding: 24, backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, alignItems: 'center' }}>
-            <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant, textAlign: 'center' }}>
-              {q ? 'Eşleşen kayıt yok' : yuklemeHata ? 'Liste yüklenemedi, sayfayı yenile.' : 'Henüz kayıt yok. Reklamlarını görmesini istemediğin kişileri ＋ Ekle ile yaz.'}
-            </Text>
-          </View>
-        ) : grupluGoster.map(({ grup: g, items }) => {
-          const kapali = !q && !acikGruplar[g];
-          const limit = limitler[g] ?? SAYFA;
-          return (
-            <View key={g} onLayout={e => { grupAlt.current[g] = e.nativeEvent.layout.y + e.nativeEvent.layout.height; }}
-              style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: Radius.lg, overflow: 'hidden' }}>
-              <TouchableOpacity onPress={() => setAcikGruplar(prev => ({ ...prev, [g]: !prev[g] }))}
-                style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 12, backgroundColor: Colors.surfaceContainerHigh }}>
-                <Text style={{ fontSize: 14, fontWeight: '800', color: Colors.onSurface }}>{g} <Text style={{ color: Colors.onSurfaceVariant, fontWeight: '600' }}>({items.length})</Text></Text>
-                <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant }}>{kapali ? '▸' : '▾'}</Text>
+        {metaHata ? <Text style={{ fontSize: 12, color: '#f87171' }}>{metaHata}</Text> : null}
+
+        {/* Sekmeler (2×2) */}
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+          {sekmeler.map(t => {
+            const secili = sekme === t.key;
+            return (
+              <TouchableOpacity key={t.key} onPress={() => sekmeSec(t.key)}
+                style={{ flexGrow: 1, flexBasis: '45%', alignItems: 'center', paddingVertical: 11, borderRadius: Radius.lg, borderWidth: 1.5, borderColor: secili ? Colors.primary : 'transparent', backgroundColor: secili ? Colors.surfaceContainerHigh : Colors.surfaceContainerLow }}>
+                <Text style={{ fontSize: 13, fontWeight: '700', color: secili ? Colors.onSurface : Colors.onSurfaceVariant }}>{t.ad}{t.sayi !== undefined ? `  ${t.sayi}` : ''}</Text>
               </TouchableOpacity>
-              {!kapali && items.slice(0, limit).map(k => (
-                <View key={k.id} style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 12, borderTopWidth: 1, borderTopColor: Colors.surfaceContainerLow }}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{adSoyad(k) || '—'}</Text>
-                    {k.telefon ? (
-                      <TouchableOpacity onPress={() => Linking.openURL(`tel:${k.telefon}`)}>
-                        <Text style={{ fontSize: 13, color: '#60a5fa', fontWeight: '600', marginTop: 2 }}>📞 {k.telefon}</Text>
-                      </TouchableOpacity>
-                    ) : null}
-                    {k.notlar ? <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant, marginTop: 4 }}>{k.notlar}</Text> : null}
-                  </View>
-                  <View style={{ flexDirection: 'row', gap: 6 }}>
-                    <TouchableOpacity onPress={() => acModal(k)} style={{ paddingHorizontal: 10, paddingVertical: 6, backgroundColor: Colors.surfaceContainerHigh, borderRadius: 6 }}>
-                      <Text style={{ fontSize: 14 }}>✏️</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity onPress={() => silSor(k)} style={{ paddingHorizontal: 10, paddingVertical: 6, backgroundColor: 'rgba(239,68,68,0.12)', borderRadius: 6 }}>
-                      <Text style={{ fontSize: 14 }}>🗑</Text>
-                    </TouchableOpacity>
-                  </View>
+            );
+          })}
+        </View>
+
+        <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{aciklama}</Text>
+        {listeHata ? <Text style={{ fontSize: 13, color: '#f87171' }}>{listeHata}</Text> : null}
+
+        {sekme !== 'sonuc' && <>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {suzgecler.map(f => {
+              const secili = suzgec === f.ad;
+              return (
+                <TouchableOpacity key={f.ad} onPress={() => { setSuz(f.ad); setLimit(SAYFA); }}
+                  style={{ paddingHorizontal: 13, paddingVertical: 8, borderRadius: Radius.full, backgroundColor: secili ? Colors.primary : Colors.surfaceContainerHigh }}>
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: secili ? '#fff' : Colors.onSurface }}>{f.ad} {f.sayi}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, paddingHorizontal: 12 }}>
+            <Text style={{ fontSize: 14, color: Colors.onSurfaceVariant, marginRight: 6 }}>🔍</Text>
+            <TextInput style={{ flex: 1, fontSize: 14, color: Colors.onSurface, paddingVertical: 10 }} placeholder="İsim ya da telefon ara" placeholderTextColor={Colors.outlineVariant}
+              value={search} onChangeText={t => { setSearch(t); setLimit(SAYFA); }} autoCapitalize="none" returnKeyType="search" />
+            {search.length > 0 && (
+              <TouchableOpacity onPress={() => setSearch('')} hitSlop={8}><Text style={{ fontSize: 16, color: Colors.onSurfaceVariant }}>×</Text></TouchableOpacity>
+            )}
+          </View>
+        </>}
+
+        {/* Senden cevap bekleyenler */}
+        {soruSayisi > 0 && (
+          <View style={{ borderWidth: 1, borderColor: 'rgba(251,191,36,0.5)', borderRadius: Radius.lg, overflow: 'hidden' }}>
+            <TouchableOpacity onPress={() => setSoruAcik(a => !a)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, backgroundColor: 'rgba(251,191,36,0.12)' }}>
+              <Text style={{ flex: 1, fontSize: 13, fontWeight: '700', color: '#fbbf24' }}>⚠️ {sekme === 'arayan' ? `${soruSayisi} kişinin ne aradığı belli değil` : `${soruSayisi} kişi için cevabın bekleniyor`}</Text>
+              <Text style={{ fontSize: 13, fontWeight: '700', color: '#fbbf24' }}>{soruAcik ? 'Kapat ▴' : 'Cevapla ▾'}</Text>
+            </TouchableOpacity>
+            {soruAcik && <>
+              {turSorusu.length > 0 && sekme === 'alan' && <Text style={styles.soruBaslik}>Ne aldığı belli değil</Text>}
+              {turSorusu.map(m => <MusteriSatir key={m.id} m={m} mesgul={mesgul} yaz={yaz} soru="tur" />)}
+              {aldiSorusu.length > 0 && <Text style={styles.soruBaslik}>Notunda "aldı / almış" geçiyor, satın aldı mı?</Text>}
+              {aldiSorusu.map(m => <MusteriSatir key={m.id} m={m} mesgul={mesgul} yaz={yaz} soru="aldi" />)}
+            </>}
+          </View>
+        )}
+
+        {/* Liste */}
+        <View style={{ backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, overflow: 'hidden' }}>
+          {sekme === 'sonuc' ? <KaynakSonuc yenile={yenile} /> : toplam === 0 ? (
+            <Text style={{ padding: 24, textAlign: 'center', fontSize: 13, color: Colors.onSurfaceVariant }}>
+              {q ? 'Aramaya uyan yok.' : yuklemeHata && sekme === 'gosterme' ? 'Liste yüklenemedi, aşağı çekip yenile.' : 'Bu listede kimse yok.'}
+            </Text>
+          ) : <>
+            {musteriler.slice(0, limit).map((m, i) => <MusteriSatir key={m.id} ilk={i === 0} m={m} mesgul={mesgul} yaz={yaz} sag={sekme === 'gosterme' ? 'goster' : 'tur'} />)}
+            {kisiler.slice(0, Math.max(0, limit - musteriler.length)).map((k, i) => (
+              <View key={k.id} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, borderTopWidth: i || musteriler.length ? 1 : 0, borderTopColor: Colors.surfaceContainerHigh }}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{adSoyad(k) || '—'} <Text style={{ fontSize: 11, fontWeight: '600', color: Colors.onSurfaceVariant }}> {k.grup}</Text></Text>
+                  <TouchableOpacity onPress={() => Linking.openURL(`tel:${k.telefon}`)}><Text style={{ fontSize: 12, color: '#60a5fa', marginTop: 2 }}>{k.telefon}</Text></TouchableOpacity>
+                  {k.notlar ? <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>{k.notlar}</Text> : null}
                 </View>
-              ))}
-            </View>
-          );
-        })}
+                <TouchableOpacity onPress={() => acModal(k)} style={styles.ikonBtn}><Text style={{ fontSize: 14 }}>✏️</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => silSor(k)} style={styles.ikonBtn}><Text style={{ fontSize: 14 }}>🗑</Text></TouchableOpacity>
+              </View>
+            ))}
+          </>}
+        </View>
       </ScrollView>
 
       {/* Ekle / Düzenle Modal */}
@@ -320,7 +362,8 @@ const styles = StyleSheet.create({
   backBtn: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   backBtnText: { fontSize: 28, color: Colors.onSurface, lineHeight: 30 },
   title: { fontSize: 18, fontWeight: '800', color: Colors.onSurface },
-  subtitle: { fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 },
+  soruBaslik: { fontSize: 12, fontWeight: '700', color: Colors.onSurfaceVariant, paddingHorizontal: 12, paddingTop: 10 },
+  ikonBtn: { paddingHorizontal: 10, paddingVertical: 7, backgroundColor: Colors.surfaceContainerHigh, borderRadius: 8 },
   addBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 99, backgroundColor: 'rgba(59,130,246,0.18)' },
   addBtnText: { fontSize: 12, fontWeight: '700', color: '#93c5fd' },
   fieldLabel: { fontSize: 12, fontWeight: '700', color: Colors.onSurfaceVariant, marginBottom: 4 },

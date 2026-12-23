@@ -104,22 +104,40 @@ export default function KaynakSecici({ value, onChange }: { value: Kaynak; onCha
   );
 }
 
-/** Reklam ekranı: hangi reklamdan / nereden kaç kişi geldi, ne oldu */
+/** Reklam ekranı "Sonuçlar" sekmesi: hangi reklamdan / nereden kaç kişi geldi, ne oldu */
 export function KaynakSonuc({ yenile }: { yenile?: unknown }) {
   const [liste, setListe] = useState<Sonuc[] | null>(null);
+  const [gorseller, setGorseller] = useState<Record<string, string>>({});
   const [hata, setHata] = useState(false);
-  useEffect(() => { supabase.rpc('reklam_kaynaklar').then(({ data, error }) => { setHata(!!error); setListe((data as Sonuc[] | null) ?? []); }); }, [yenile]);
-  if (!liste) return null;
-  return (
-    <View style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: Radius.lg, padding: 12, gap: 8 }}>
-      <Text style={{ fontSize: 14, fontWeight: '800', color: Colors.onSurface }}>📊 Nereden kaç kişi geldi</Text>
-      {!liste.length && <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{hata ? 'Yüklenemedi, aşağı çekip yenile.' : 'Henüz yok. Müşteri eklerken "Nereden geldi"yi seçince burada görünür.'}</Text>}
-      {liste.map(s => (
-        <View key={`${s.kaynak}|${s.reklam}`} style={{ borderTopWidth: 1, borderTopColor: Colors.surfaceContainerHigh, paddingTop: 8 }}>
-          <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.onSurface }}>{s.kaynak === 'Reklam' ? `📣 ${s.reklam ?? 'Reklam (adı yok)'}` : s.kaynak} · {s.toplam} kişi</Text>
-          <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant, marginTop: 2 }}>{s.aktif} aktif · {s.iptal} iptal · {s.benden} senden aldı{s.baska > 0 ? ` · ${s.baska} başkasından aldı` : ''}</Text>
-        </View>
-      ))}
-    </View>
+  useEffect(() => {
+    supabase.rpc('reklam_kaynaklar').then(({ data, error }) => { setHata(!!error); setListe((data as Sonuc[] | null) ?? []); });
+    supabase.from('reklam_kart').select('baslik, gorsel').then(({ data }) => setGorseller(Object.fromEntries((data ?? []).map(k => [k.baslik, k.gorsel]))));
+  }, [yenile]);
+  if (!liste?.length) return (
+    <Text style={{ padding: 24, textAlign: 'center', fontSize: 13, color: Colors.onSurfaceVariant }}>
+      {!liste ? 'Yükleniyor...' : hata ? 'Yüklenemedi, aşağı çekip yenile.' : 'Henüz sonuç yok. Müşteri eklerken "Nereden geldi"yi seçtikçe hangi reklamın kaç müşteri getirdiği burada çıkar.'}
+    </Text>
   );
+  return <>{liste.map((s, i) => {
+    const gorsel = s.reklam ? gorseller[s.reklam] : undefined;
+    const kutu = { width: 52, height: 52, borderRadius: 8 };
+    return (
+      <View key={`${s.kaynak}|${s.reklam}`} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderTopWidth: i ? 1 : 0, borderTopColor: Colors.surfaceContainerHigh }}>
+        {gorsel
+          ? <Image source={{ uri: `${R2}/${gorsel}` }} style={kutu} contentFit="cover" />
+          : <View style={{ ...kutu, backgroundColor: Colors.surfaceContainerHigh, alignItems: 'center', justifyContent: 'center' }}><Text style={{ fontSize: 20 }}>{s.kaynak === 'Reklam' ? '📣' : '📍'}</Text></View>}
+        <View style={{ flex: 1 }}>
+          <Text style={{ fontSize: 14, fontWeight: '700', color: Colors.onSurface }}>{s.kaynak === 'Reklam' ? s.reklam ?? 'Reklam (adı yok)' : s.kaynak}</Text>
+          <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant, marginTop: 2 }}>
+            {s.aktif} aktif · {s.iptal} iptal{s.baska > 0 ? ` · ${s.baska} başkasından aldı` : ''}
+            {s.benden > 0 ? <Text style={{ color: '#22c55e', fontWeight: '700' }}> · {s.benden} senden aldı</Text> : null}
+          </Text>
+        </View>
+        <View style={{ alignItems: 'flex-end' }}>
+          <Text style={{ fontSize: 18, fontWeight: '800', color: Colors.onSurface }}>{s.toplam}</Text>
+          <Text style={{ fontSize: 11, color: Colors.onSurfaceVariant }}>kişi</Text>
+        </View>
+      </View>
+    );
+  })}</>;
 }
