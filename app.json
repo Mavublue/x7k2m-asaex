@@ -82,7 +82,9 @@
           "imageWidth": 200,
           "backgroundColor": "#000000"
         }
-      ]
+      ],
+      "expo-image",
+      "expo-status-bar"
     ],
     "extra": {
       "router": {},
