@@ -277,6 +277,7 @@ export default function IlanDetayScreen() {
   const [linkEtiketAra, setLinkEtiketAra] = useState('');
   const [linkSeciliMusteri, setLinkSeciliMusteri] = useState<string>('');
   const [linkEtiket, setLinkEtiket] = useState('');
+  const [reklamLink, setReklamLink] = useState(false); // sadece Genel: token yalnız bu ilanı açar
   const flatListRef = useRef<any>(null);
   const thumbScrollRef = useRef<ScrollViewRef>(null);
   const [fullscreenIdx, setFullscreenIdx] = useState<number | null>(null);
@@ -652,7 +653,7 @@ export default function IlanDetayScreen() {
       token = Array.from({ length: 16 }, () => Math.random().toString(36)[2]).join('');
       const paketToken = Array.from({ length: 16 }, () => Math.random().toString(36)[2]).join('');
       const { error } = await supabase.from('paylasim_paketleri').insert({
-        token: paketToken, baslik: linkEtiket.trim() || null, ilan_ids: [id],
+        token: paketToken, baslik: reklamLink ? `📣 Reklam${linkEtiket.trim() ? `: ${linkEtiket.trim()}` : ''}` : (linkEtiket.trim() || null), reklam: reklamLink, ilan_ids: [id],
         emlakci_id: session.user.id, musteri_id: linkSeciliMusteri, musteri_token: token, expires_at: expiresAt,
       });
       if (error) { Alert.alert('Hata', error.message); setLinkYukleniyor(false); return; }
@@ -1386,6 +1387,15 @@ export default function IlanDetayScreen() {
                       placeholderTextColor={Colors.outline}
                       style={{ borderWidth: 1, borderColor: Colors.outlineVariant, borderRadius: 8, padding: 10, fontSize: 13, color: Colors.onSurface, marginBottom: 16 }}
                     />
+                  )}
+                  {(linkMusteriler.find(m => m.id === linkSeciliMusteri)?.ad ?? '').trim().toLowerCase() === 'genel' && (
+                    <TouchableOpacity onPress={() => setReklamLink(v => !v)} style={{ flexDirection: 'row', gap: 8, borderWidth: 1.5, borderColor: reklamLink ? Colors.primary : Colors.outlineVariant, borderRadius: 8, padding: 10, marginBottom: 16 }}>
+                      <Text style={{ fontSize: 15, color: reklamLink ? Colors.primary : Colors.onSurfaceVariant }}>{reklamLink ? '☑' : '☐'}</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13, fontWeight: '700', color: Colors.onSurface }}>📣 Reklam linki</Text>
+                        <Text style={{ fontSize: 12, color: Colors.onSurfaceVariant }}>Sadece bu ilan açılır, diğer ilanlar görünmez. Süresi dolunca mail gelmez.</Text>
+                      </View>
+                    </TouchableOpacity>
                   )}
 
                   {/* Süre */}
