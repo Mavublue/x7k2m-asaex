@@ -28,6 +28,7 @@ import IlanIstatistik from '../../components/IlanIstatistik';
 import SatildiAfisModal from '../../components/SatildiAfisModal';
 import KolajModal from '../../components/KolajModal';
 import JarvisSohbet from '../../components/JarvisSohbet';
+import MusteriPopup from '../../components/MusteriPopup';
 import FotoTemizleModal from '../../components/FotoTemizleModal';
 import MaskeCizModal from '../../components/MaskeCizModal';
 import { watermarkYetkili, filigranDurum } from '../../lib/filigran';
@@ -255,6 +256,7 @@ export default function IlanDetayScreen() {
   const [musteriGorunum, setMusteriGorunum] = useState(false);
   // 🚫 Bu ilanı istemeyen müşteriler + sebepleri (Jarvis ilan_red kartıyla kaydedilir; 12-05)
   const [itirazlar, setItirazlar] = useState<any[]>([]);
+  const [musteriPopup, setMusteriPopup] = useState<string | null>(null);
   const [satis, setSatis] = useState<any>(null); // ilan_satis: kim kaç paraya aldı
   const [iptalSebep, setIptalSebep] = useState<any>(null); // ilan_iptal_sebep: satıldı/kaldırıldı + zaman + fiyat + kim sattı (müşteriye gitmez)
   const [itirazAcik, setItirazAcik] = useState(false);
@@ -318,7 +320,7 @@ export default function IlanDetayScreen() {
     supabase.from('musteri_ilan_red').select('id, musteri_id, sebep, fiyat, updated_at, musteriler(ad, soyad, etiketler)')
       .eq('ilan_id', id).order('updated_at', { ascending: false })
       .then(({ data }) => setItirazlar(data ?? []));
-    supabase.from('ilan_satis').select('satis_fiyati, tarih, musteri_id, musteriler(ad, soyad)')
+    supabase.from('ilan_satis').select('satis_fiyati, tarih, musteri_id, musteriler(ad, soyad, etiketler)')
       .eq('ilan_id', id).maybeSingle().then(({ data }) => setSatis(data ?? null));
     supabase.from('ilan_iptal_sebep').select('sebep, zaman, tarih_en_erken, tarih_en_gec, satis_fiyati, kim')
       .eq('ilan_id', id).maybeSingle().then(({ data }) => setIptalSebep(data ?? null));
@@ -979,7 +981,7 @@ export default function IlanDetayScreen() {
             <View style={[styles.section, { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', borderWidth: 1 }]}>
               <Text style={{ fontSize: 14, color: '#065f46' }}>
                 💰 <Text style={[{ fontWeight: '700' }, satis.musteri_id && satis.musteriler && { color: '#1d4ed8', textDecorationLine: 'underline' }]}
-                  onPress={satis.musteri_id && satis.musteriler ? () => router.push(`/musteri/${satis.musteri_id}` as any) : undefined}>{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
+                  onPress={satis.musteri_id && satis.musteriler ? () => setMusteriPopup(satis.musteri_id) : undefined}>{satis.musteriler?.etiketler ? `#${String(satis.musteriler.etiketler).trim()} ` : ''}{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
               </Text>
             </View>
           )}
@@ -999,7 +1001,7 @@ export default function IlanDetayScreen() {
                   <View key={r.id} style={{ flexDirection: 'row', alignItems: 'flex-start', marginTop: 10, gap: 8 }}>
                     <View style={{ flex: 1 }}>
                       <Text style={{ fontSize: 14, color: Colors.onSurface }}>
-                        <Text style={{ fontWeight: '700', color: Colors.primary }} onPress={() => router.push(`/musteri/${r.musteri_id}` as any)}>
+                        <Text style={{ fontWeight: '700', color: Colors.primary }} onPress={() => setMusteriPopup(r.musteri_id)}>
                           {etk}{[m.ad, m.soyad].filter(Boolean).join(' ')}
                         </Text>
                         {` · ${r.sebep || 'sebep yazılmadı'}`}
@@ -1591,6 +1593,8 @@ export default function IlanDetayScreen() {
       )}
 
       {istatModal && <IlanIstatistik ilanId={ilan.id} visible={istatModal} onClose={() => setIstatModal(false)} />}
+
+      <MusteriPopup musteriId={musteriPopup} onClose={() => setMusteriPopup(null)} />
 
       {/* 🤖 Jarvis: bu ilan hakkında sohbet (ortak bileşen, ilan modu) */}
       <Modal visible={jarvisAcik} animationType="slide" presentationStyle="fullScreen" onRequestClose={() => setJarvisAcik(false)}>
