@@ -814,6 +814,8 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     setMesgul(null);
   }
 
+  const [secEk, setSecEk] = useState<{ kart: string; i: number; yazi: string } | null>(null); // soru seçeneğinin ek bilgi kutusu (s.ek)
+  const ekliKomut = (komut: string, yazi: string) => komut + (yazi.trim() ? ` Ek bilgi: ${yazi.trim().slice(0, 500)}` : ' (başka ayrıntı yok)');
   async function secenekSec(kart: Kart, komut: string) {
     setMesgul(kart.id);
     await kartKarar(kart, 'onaylandi');
@@ -1097,11 +1099,22 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     return (
       <View>
         <Text style={[styles.govde, { marginBottom: 8 }]}>{kart.veri.soru}</Text>
+        {kart.durum === 'bekliyor' && secEk?.kart === kart.id && !!kart.veri.secenekler?.[secEk.i] && (
+          <View style={{ gap: 6, marginBottom: 8 }}>
+            <Text style={[styles.govde, { fontSize: 13 }]}><Text style={{ fontWeight: '700' }}>{kart.veri.secenekler[secEk.i].etiket}:</Text> {kart.veri.secenekler[secEk.i].ek}</Text>
+            <TextInput autoFocus maxLength={500} value={secEk.yazi} onChangeText={yazi => setSecEk({ ...secEk, yazi })} style={styles.input} />
+            <Pressable disabled={mesgul === kart.id || gonderiyor} onPress={() => secenekSec(kart, ekliKomut(kart.veri.secenekler[secEk.i].komut, secEk.yazi))}
+              style={[styles.btn, { backgroundColor: J.mavi, borderColor: J.mavi, alignSelf: 'flex-start' }]}>
+              <Text style={[styles.btnYazi, { color: '#03121a' }]}>Gönder</Text>
+            </Pressable>
+          </View>
+        )}
         {kart.durum === 'bekliyor' && (
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
             {(kart.veri.secenekler ?? []).map((s: any, i: number) => (
               <View key={i} style={{ flexDirection: 'row', gap: 2 }}>
-                <Pressable disabled={mesgul === kart.id} onPress={() => secenekSec(kart, s.komut)} style={[styles.btn, { borderColor: J.mavi }]}>
+                <Pressable disabled={mesgul === kart.id} onPress={() => s.ek ? setSecEk({ kart: kart.id, i, yazi: '' }) : secenekSec(kart, s.komut)}
+                  style={[styles.btn, { borderColor: J.mavi }, secEk?.kart === kart.id && secEk.i === i && { backgroundColor: 'rgba(56,189,248,0.25)' }]}>
                   <Text style={[styles.btnYazi, { color: J.mavi }]}>{s.etiket}</Text>
                 </Pressable>
                 {!!s.musteri_id && (
