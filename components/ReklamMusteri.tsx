@@ -8,7 +8,7 @@ import { Colors, Radius } from '../constants/theme';
 export type ReklamMusteri = {
   id: string; ad: string; etiket: string | null; telefon: string | null; durum: string;
   aldi: boolean; kimden: 'benden' | 'baska' | null; aktif: boolean; villa: boolean; daire: boolean;
-  belirsiz: boolean; gosterme: boolean; baska_aldi: boolean | null; telefonVar: boolean; satisli: boolean; aday: string | null;
+  belirsiz: boolean; elle: boolean; gosterme: boolean; baska_aldi: boolean | null; telefonVar: boolean; satisli: boolean; aday: string | null;
   kaynak: string | null; kaynak_reklam: string | null;
 };
 type Alan = { gosterme?: boolean; baska_aldi?: boolean | null; tur?: string[] | null };
@@ -54,11 +54,18 @@ export function ReklamKutu({ musteriId, yenile }: { musteriId: string; yenile?: 
 
   if (!m) return null;
   const tur = [m.villa && 'Villa', m.daire && 'Daire'].filter(Boolean).join(' + ');
-  const sabit = (m.satisli && !!tur) || (m.aktif && !m.belirsiz); // satış kaydından ya da istekten geliyor
+  const sabit = m.satisli && !!tur; // satış kaydından geliyor
   const soru = sabit ? '' : m.kimden === 'benden' ? 'Senden ne aldı?' : m.aktif ? 'Ne arıyor?' : 'Başka yerden aldı mı?';
   const yazi = m.aldi
     ? `💰 Satın aldı (${m.kimden === 'benden' ? 'senden' : 'başka yerden'})${tur ? `: ${tur}` : ''}`
-    : m.aktif && tur ? `🔎 Aktif arayan: ${tur}` : '';
+    : '';
+  // Aktif: istekten dolu gelir, elle değişir, ikisi birden seçilebilir (en az biri kalır). Satın alan: tek tür.
+  function turSec(t: 'Villa' | 'Daire') {
+    if (!m) return;
+    if (!m.aktif) { yaz(m.kimden === 'benden' ? { tur: [t] } : { baska_aldi: true, tur: [t] }); return; }
+    const yeni = TURLER.filter(x => (x === 'Villa' ? m.villa : m.daire) !== (x === t));
+    if (yeni.length) yaz({ tur: yeni });
+  }
 
   return (
     <View style={{ backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, padding: 12, gap: 8, marginBottom: 12 }}>
@@ -67,9 +74,10 @@ export function ReklamKutu({ musteriId, yenile }: { musteriId: string; yenile?: 
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{soru}</Text>
           {TURLER.map(t => (
-            <Btn key={t} yazi={t} disabled={mesgul} secili={(m.aldi || m.aktif) && (t === 'Villa' ? m.villa : m.daire)}
-              onPress={() => yaz(m.kimden === 'benden' || m.aktif ? { tur: [t] } : { baska_aldi: true, tur: [t] })} />
+            <Btn key={t} yazi={`${m.aktif && (t === 'Villa' ? m.villa : m.daire) ? '✓ ' : ''}${t}`} disabled={mesgul} secili={(m.aldi || m.aktif) && (t === 'Villa' ? m.villa : m.daire)}
+              onPress={() => turSec(t)} />
           ))}
+          {m.aktif && m.elle && <Btn yazi="↩ İsteğe göre" disabled={mesgul} onPress={() => yaz({ tur: null })} />}
           {soru === 'Başka yerden aldı mı?' && <Btn yazi="Almadı" disabled={mesgul} secili={m.baska_aldi === false} onPress={() => yaz({ baska_aldi: false, tur: null })} />}
         </View>
       ) : null}
@@ -108,8 +116,8 @@ export function ReklamListeler({ yenile }: { yenile?: unknown }) {
   const bolumler: { key: string; baslik: string; aciklama: string; items: ReklamMusteri[] }[] = [
     { key: 'av', baslik: '🏡 Satın aldı: Villa', aciklama: 'Benzer kitle kaynağı. Kendileri reklamı görmez.', items: liste.filter(m => m.aldi && m.villa) },
     { key: 'ad', baslik: '🏢 Satın aldı: Daire', aciklama: 'Benzer kitle kaynağı. Kendileri reklamı görmez.', items: liste.filter(m => m.aldi && m.daire) },
-    { key: 'kv', baslik: '🔎 Aktif: Villa', aciklama: 'Durumu Aktif, isteğinde villa olanlar.', items: liste.filter(m => m.aktif && m.villa) },
-    { key: 'kd', baslik: '🔎 Aktif: Daire', aciklama: 'Durumu Aktif, isteğinde daire olanlar.', items: liste.filter(m => m.aktif && m.daire) },
+    { key: 'kv', baslik: '🔎 Aktif: Villa', aciklama: 'Durumu Aktif, villa arayanlar.', items: liste.filter(m => m.aktif && m.villa) },
+    { key: 'kd', baslik: '🔎 Aktif: Daire', aciklama: 'Durumu Aktif, daire arayanlar.', items: liste.filter(m => m.aktif && m.daire) },
     { key: 'g', baslik: '🚫 Reklam gösterme: müşteriler', aciklama: 'Senin seçtiklerin. Eklemek için: Müşteriler → ☑ Seç.', items: liste.filter(m => m.gosterme) },
     { key: 'b', baslik: '❓ Türü belli olmayanlar', aciklama: 'Villa mı daire mi seçersen listesine girer.', items: liste.filter(m => m.belirsiz) },
     { key: 'a', baslik: '💡 Satın almış olabilir', aciklama: 'Notunda "aldı / almış" geçiyor. Sen onaylamadan listeye girmez.', items: liste.filter(m => m.aday) },
@@ -146,6 +154,7 @@ export function ReklamListeler({ yenile }: { yenile?: unknown }) {
                     {b.key !== 'g' && TURLER.map(t => (
                       <Btn key={t} disabled={!!mesgul} yazi={b.key === 'a' ? `${t} aldı` : t} onPress={() => yaz(m.id, b.key === 'a' ? { baska_aldi: true, tur: [t] } : { tur: [t] })} />
                     ))}
+                    {b.key === 'b' && m.aktif && <Btn disabled={!!mesgul} yazi="İkisi de" onPress={() => yaz(m.id, { tur: [...TURLER] })} />}
                     {b.key === 'a' && <Btn disabled={!!mesgul} yazi="Almadı" onPress={() => yaz(m.id, { baska_aldi: false })} />}
                     {b.key === 'g' && <Btn disabled={!!mesgul} yazi="↩ Göster" onPress={() => yaz(m.id, { gosterme: false })} />}
                   </View>
