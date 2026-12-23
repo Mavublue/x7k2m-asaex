@@ -1473,6 +1473,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                     <Text style={[styles.govde, { fontSize: 16, fontWeight: '800' }]}>{popup.ad} {popup.soyad ?? ''}</Text>
                     {!!popup.etiketler && <Text style={[styles.mono, styles.soluk]}>#{popup.etiketler}</Text>}
                     {!!popup.durum && <Text style={[styles.etiket, popup.durum === 'Aktif' && { color: '#34d399', backgroundColor: 'rgba(52,211,153,0.15)' }]}>{popup.durum}</Text>}
+                    {!!popup.telefon && <View style={{ width: '100%', alignItems: 'flex-start' }}><WpNumara tel={popup.telefon} /></View>}
                   </View>
                   {!!popup.telefon && (
                     <Pressable onPress={() => Linking.openURL(`tel:${popup.telefon}`)} style={styles.ikonBtn}><Text>📞</Text></Pressable>
@@ -1488,10 +1489,13 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                     <View>
                       <Text style={[styles.mono, styles.bolum]}>EK KİŞİLER</Text>
                       {popup.iletisim.map((k: any) => (
-                        <Pressable key={k.id} onPress={() => k.telefon && Linking.openURL(`tel:${k.telefon}`)} style={styles.satir}>
+                        <View key={k.id} style={styles.satir}>
                           <Text style={[styles.govde, { flex: 1, fontWeight: '600' }]}>{k.ad}{k.tip ? `  · ${k.tip}` : ''}</Text>
-                          {!!k.telefon && <Text style={{ fontSize: 13, color: J.cyan }}>📞 {k.telefon}</Text>}
-                        </Pressable>
+                          {!!k.telefon && <WpNumara tel={k.telefon} />}
+                          {!!k.telefon && (
+                            <Pressable onPress={() => Linking.openURL(`tel:${k.telefon}`)} style={styles.ikonBtn}><Text>📞</Text></Pressable>
+                          )}
+                        </View>
                       ))}
                     </View>
                   )}
@@ -2086,6 +2090,16 @@ function acikIsZamanYaz(g: AcikIs) {
     return `${n} gün önce (${t.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' })})`;
   }
   return t.toLocaleDateString('tr-TR', { day: 'numeric', month: 'short', weekday: 'short' }) + saat;
+}
+
+// Müşteri penceresindeki numara: basınca WhatsApp sohbeti (boş mesaj)
+function WpNumara({ tel }: { tel: string }) {
+  const no = tel.replace(/\D/g, '').replace(/^0+/, '');
+  return (
+    <Pressable hitSlop={8} onPress={() => Linking.openURL(`whatsapp://send?phone=${no}`).catch(() => Linking.openURL(`https://wa.me/${no}`))}>
+      <Text style={{ fontSize: 13, fontWeight: '600', color: '#25D366' }}>💬 {tel}</Text>
+    </Pressable>
+  );
 }
 
 function AcikIslerModal({ acik, kapat, musteriAc, sayiDegisti }: {
