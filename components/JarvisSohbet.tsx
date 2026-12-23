@@ -2232,6 +2232,8 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const [liste, setListe] = useState<any[]>([]);
   const [toplam, setToplam] = useState(0); // bekleyen tüm kartlar (ekrandaki değil)
   const [adet, setAdet] = useState(20);
+  const [ertSec, setErtSec] = useState<{ id: string; t: Date } | null>(null); // 🕐 saat seçilen kart
+  const [ertHata, setErtHata] = useState<string | null>(null);
   const [kurallar, setKurallar] = useState<Record<string, NobetKural>>({});
   const [metin, setMetin] = useState<Record<string, string>>({});
   const [taslakAcik, setTaslakAcik] = useState<Record<string, boolean>>({});
@@ -2258,8 +2260,8 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     const [{ data, count, error }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
         .select('id, kural, baslik, gerekce, taslak, veri, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon, etiketler), ilanlar(portfoy_no, fotograflar)', { count: 'exact' })
-        .eq('durum', 'bekliyor')
-        .order('created_at', { ascending: false }).order('id').limit(adet),
+        .eq('durum', 'bekliyor').or(`ertele_at.is.null,ertele_at.lte."${new Date().toISOString()}"`)
+        .order('ertele_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id').limit(adet),
       supabase.rpc('nobet_kural_istatistik'),
     ]);
     if (error) return;
@@ -2300,6 +2302,16 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     setToplam(t => Math.max(0, t - 1));
     await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
     if (liste.length <= 1) yukle(); // ekrandakiler bitti, kalanları getir
+  };
+  // Ertele: zaman yoksa sunucu 1 saat verir (22-08 → 08:00); vakti gelince bildirim gider, kart en üste döner
+  const ertele = async (id: string, t?: Date) => {
+    setErtHata(null);
+    const { error } = await supabase.rpc('satis_oneri_ertele', { p_id: id, p_zaman: t ? t.toISOString() : null });
+    if (error) { setErtHata(id); return; }
+    setErtSec(null); setKartAcik(null);
+    setListe(l => l.filter(x => x.id !== id));
+    setToplam(n => Math.max(0, n - 1));
+    if (liste.length <= 1) yukle();
   };
   // Kart gövdesi: ana sayfada (tam=false) ve karta basınca açılan pencerede (tam=true, altta "Ne yapıyor?" yorumu)
   const kart = (o: any, tam: boolean) => {
@@ -2396,10 +2408,26 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
                   <Text style={styles.satisBtnYazi}>ℹ️ Neden?</Text>
                 </Pressable>
               )}
+              <Pressable onPress={() => ertele(o.id)} style={styles.satisBtn}>
+                <Text style={styles.satisBtnYazi}>⏰ 1 saat ertele</Text>
+              </Pressable>
+              <Pressable onPress={() => setErtSec(s => s?.id === o.id ? null : { id: o.id, t: new Date(Date.now() + 3600000) })} style={styles.satisBtn}>
+                <Text style={styles.satisBtnYazi}>🕐 Saat seç</Text>
+              </Pressable>
               <Pressable onPress={() => karar(o.id, 'atlandi')} style={[styles.satisBtn, { marginLeft: 'auto' }]}>
                 <Text style={styles.satisBtnYazi}>{sistem ? 'Tamam' : 'Atla'}</Text>
               </Pressable>
             </View>
+            {ertSec?.id === o.id && (
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                <DateTimePicker value={ertSec!.t} mode="datetime" locale="tr-TR" themeVariant="dark" minimumDate={new Date()}
+                  onChange={(_, t) => { if (t) setErtSec({ id: o.id, t }); }} />
+                <Pressable onPress={() => ertele(o.id, ertSec!.t)} style={styles.satisBtn}>
+                  <Text style={styles.satisBtnYazi}>Ertele</Text>
+                </Pressable>
+              </View>
+            )}
+            {ertHata === o.id && <Text style={{ color: '#fca5a5', fontSize: 12.5 }}>Ertelenemedi. İleri bir saat seçip tekrar dene.</Text>}
             {tam && !!o.musteri_id && !sistem && (
               <View style={{ marginTop: 6, paddingTop: 12, borderTopWidth: 1, borderTopColor: J.cizgi }}>
                 <Text style={{ fontWeight: '800', fontSize: 13, color: '#7dd3fc', marginBottom: 6 }}>📊 Ne yapıyor?</Text>
