@@ -9,6 +9,7 @@ export type ReklamMusteri = {
   id: string; ad: string; etiket: string | null; telefon: string | null; durum: string;
   aldi: boolean; kimden: 'benden' | 'baska' | null; aktif: boolean; villa: boolean; daire: boolean;
   belirsiz: boolean; gosterme: boolean; baska_aldi: boolean | null; telefonVar: boolean; satisli: boolean; aday: string | null;
+  kaynak: string | null; kaynak_reklam: string | null;
 };
 type Alan = { gosterme?: boolean; baska_aldi?: boolean | null; tur?: string[] | null };
 const TURLER = ['Villa', 'Daire'] as const;
@@ -61,7 +62,7 @@ export function ReklamKutu({ musteriId, yenile }: { musteriId: string; yenile?: 
 
   return (
     <View style={{ backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg, padding: 12, gap: 8, marginBottom: 12 }}>
-      <Text style={{ fontSize: 13, color: Colors.onSurface }}><Text style={{ fontWeight: '800' }}>📣 Reklam</Text>{yazi ? `  ${yazi}` : ''}</Text>
+      <Text style={{ fontSize: 13, color: Colors.onSurface }}><Text style={{ fontWeight: '800' }}>📣 Reklam</Text>{m.kaynak ? `  📍 ${m.kaynak}${m.kaynak_reklam ? `: ${m.kaynak_reklam}` : ''}` : ''}{yazi ? `  ${yazi}` : ''}</Text>
       {soru ? (
         <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <Text style={{ fontSize: 13, color: Colors.onSurfaceVariant }}>{soru}</Text>

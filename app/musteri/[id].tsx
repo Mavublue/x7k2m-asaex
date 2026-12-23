@@ -17,6 +17,7 @@ import R2Image from '../../components/R2Image';
 import { TURKIYE, IL_LISTESI, getMahalleGruplar } from '../../constants/turkiye';
 import { ayirTelefon, birlestirTelefon, VARSAYILAN_TELEFON_KODU } from '../../constants/telefonKodlari';
 import { ReklamKutu } from '../../components/ReklamMusteri';
+import KaynakSecici, { type Kaynak } from '../../components/KaynakSecici';
 import TelefonInput from '../../components/TelefonInput';
 import PersistentTabBar from '../../components/PersistentTabBar';
 import SabitKaydetButon from '../../components/SabitKaydetButon';
@@ -263,6 +264,7 @@ export default function MusteriDetayScreen() {
   const [etiket, setEtiket] = useState('');
   const [durum, setDurum] = useState<'Aktif' | 'Beklemede' | 'İptal' | 'Tamamlandı'>('Aktif');
   const [musteriTipi, setMusteriTipi] = useState('Bireysel');
+  const [kaynak, setKaynak] = useState<Kaynak>({ kaynak: null, reklam: null });
   const [ekKisiler, setEkKisiler] = useState<EkKisi[]>([]);
   const [tipModal, setTipModal] = useState<number | null>(null);
   const [konumSearch, setKonumSearch] = useState('');
@@ -417,6 +419,7 @@ export default function MusteriDetayScreen() {
       setEtiket(data.etiketler ?? '');
       setDurum(data.durum ?? 'Aktif');
       setMusteriTipi(data.musteri_tipi ?? 'Bireysel');
+      setKaynak({ kaynak: data.kaynak ?? null, reklam: data.kaynak_reklam ?? null });
 
       setEkKisiler((kData ?? []).map((k: any) => {
         const sp2 = ayirTelefon(k.telefon, dKod);
@@ -767,6 +770,7 @@ export default function MusteriDetayScreen() {
       etiketler: etiket.trim() || null,
       durum,
       musteri_tipi: musteriTipi,
+      kaynak: kaynak.kaynak, kaynak_reklam: kaynak.reklam?.trim() || null,
     }).eq('id', id);
 
     if (error) { Alert.alert('Hata', error.message); setSaving(false); return; }
@@ -1631,6 +1635,11 @@ export default function MusteriDetayScreen() {
                     </TouchableOpacity>
                   ))}
                 </View>
+              </View>
+
+              <View style={styles.inputContainer}>
+                <Text style={styles.label}>Nereden geldi</Text>
+                <KaynakSecici value={kaynak} onChange={setKaynak} />
               </View>
             </>
           ) : (

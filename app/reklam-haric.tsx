@@ -6,6 +6,7 @@ import {
 } from 'react-native';
 import { router } from 'expo-router';
 import { supabase } from '../lib/supabase';
+import { KaynakSonuc } from '../components/KaynakSecici';
 import { ReklamListeler } from '../components/ReklamMusteri';
 import TelefonInput from '../components/TelefonInput';
 import { VARSAYILAN_TELEFON_KODU, ayirTelefon, birlestirTelefon, normalizeNumara } from '../constants/telefonKodlari';
@@ -211,6 +212,7 @@ export default function ReklamHaricScreen() {
         scrollEventThrottle={100}
         onScroll={e => kaydirildi(e.nativeEvent.contentOffset.y + e.nativeEvent.layoutMeasurement.height)}
       >
+        <KaynakSonuc yenile={yenile} />
         <ReklamListeler yenile={yenile} />
         <Text style={{ fontSize: 15, fontWeight: '800', color: Colors.onSurface, marginTop: 8 }}>🚫 Diğer hariç tutulanlar</Text>
         <View style={{ padding: 12, backgroundColor: Colors.surfaceContainerLow, borderRadius: Radius.lg }}>

@@ -12,6 +12,7 @@ import { yerelBildirimleriYenile } from '../../lib/yerelBildirim';
 import { Colors, Radius, Spacing } from '../../constants/theme';
 import { TURKIYE, IL_LISTESI, getMahalleGruplar } from '../../constants/turkiye';
 import { ayirTelefon, birlestirTelefon, VARSAYILAN_TELEFON_KODU } from '../../constants/telefonKodlari';
+import KaynakSecici, { type Kaynak } from '../../components/KaynakSecici';
 import TelefonInput from '../../components/TelefonInput';
 import DateTimePicker from '@react-native-community/datetimepicker';
 
@@ -155,6 +156,7 @@ export default function MusteriEkleScreen() {
   const [showPicker, setShowPicker] = useState<'date' | 'time' | null>(null);
   const [durum, setDurum] = useState<'Aktif' | 'Beklemede' | 'İptal' | 'Tamamlandı'>('Aktif');
   const [musteriTipi, setMusteriTipi] = useState('Bireysel');
+  const [kaynak, setKaynak] = useState<Kaynak>({ kaynak: null, reklam: null });
   const [ekKisiler, setEkKisiler] = useState<EkKisi[]>([]);
   const [tipModal, setTipModal] = useState<number | null>(null);
   const scrollRef = useRef<any>(null);
@@ -286,6 +288,7 @@ export default function MusteriEkleScreen() {
       etiketler: etiket.trim() || null,
       durum,
       musteri_tipi: musteriTipi,
+      kaynak: kaynak.kaynak, kaynak_reklam: kaynak.reklam?.trim() || null,
     }).select('id').single();
     if (error) { Alert.alert('Hata', error.message); setLoading(false); return; }
     yerelBildirimleriYenile();
@@ -739,6 +742,11 @@ export default function MusteriEkleScreen() {
                 </TouchableOpacity>
               ))}
             </View>
+          </View>
+
+          <View style={styles.inputContainer}>
+            <Text style={styles.label}>Nereden geldi</Text>
+            <KaynakSecici value={kaynak} onChange={setKaynak} />
           </View>
 
         </ScrollView>
