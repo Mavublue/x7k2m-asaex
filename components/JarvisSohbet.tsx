@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, Modal, Linking, Animated, Easing, Keyboard,
+  View, Text, TextInput, Pressable, ScrollView, StyleSheet, Alert, ActivityIndicator, KeyboardAvoidingView, Platform, Modal, Linking, Animated, Easing, Keyboard, AppState,
 } from 'react-native';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -539,6 +539,34 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
     yukle();
     sohbetleriYukle();
   }, [hazir, yukle, sohbetleriYukle]));
+
+  // Anlık: web'den gelen mesaj, cevap ve sohbetler (açık sohbet değişmez, yazılan metne dokunmaz)
+  const tazeleRef = useRef<() => void>(() => {});
+  useEffect(() => { tazeleRef.current = () => { if (hazir) { yukle(); sohbetleriYukle(); } }; }, [hazir, yukle, sohbetleriYukle]);
+  useFocusEffect(useCallback(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    let kanal: ReturnType<typeof supabase.channel> | null = null;
+    const tazele = () => { clearTimeout(t); t = setTimeout(() => tazeleRef.current(), 300); }; // art arda gelen değişiklikler tek yenileme
+    const kanalKapat = () => { if (kanal) { supabase.removeChannel(kanal); kanal = null; } };
+    const kanalAc = () => {
+      kanalKapat();
+      kanal = supabase.channel(`jarvis-sohbet-${Math.random().toString(36).slice(2)}`)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jarvis_komutlar' }, tazele)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'jarvis_sohbetler' }, tazele)
+        .subscribe();
+    };
+    kanalAc();
+    // Arka planda bağlantı düşer: ön plana gelince oturum tazelenir, kanal yeniden açılır
+    let kapandi = false;
+    const sub = AppState.addEventListener('change', async (durum) => {
+      if (durum !== 'active') return;
+      await supabase.auth.getSession();
+      if (kapandi) return;
+      kanalAc();
+      tazele();
+    });
+    return () => { kapandi = true; clearTimeout(t); sub.remove(); kanalKapat(); };
+  }, []));
 
   // Yeni mesaj / cevap gelince alta kay
   const imza = komutlar.map(k => k.id + k.durum).join('|');
