@@ -1,5 +1,5 @@
 import type { ScrollViewRef, TextInputRef, ViewRef } from '../lib/refTipleri';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -2313,10 +2313,12 @@ function nobetMetin(t: string, list: { id: string; ad: string }[] | undefined, e
 }
 type NobetKural = { kod: string; ad: string; aciklama: string; aktif: boolean; oneri30: number; atlandi30: number };
 const kuralKod = (k: string) => (k === 'K2' ? 'K1' : k);
+const gunAy = (t: string) => new Date(t).toLocaleDateString('tr-TR', { day: 'numeric', month: 'short' });
 function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string) => void; ilanAc: (id: string, donus?: () => void) => void; komut: (t: string) => void }) {
   const [liste, setListe] = useState<any[]>([]);
   const [toplam, setToplam] = useState(0); // bekleyen tüm kartlar (ekrandaki değil)
-  const [adet, setAdet] = useState(20);
+  const [adet, setAdet] = useState(20); // ekrandaki kutu (müşteri) sayısı
+  const [atlaSor, setAtlaSor] = useState<string | null>(null); // "Hepsini atla" ikinci dokunuş bekliyor
   const [ertSec, setErtSec] = useState<{ id: string; t: Date } | null>(null); // 🕐 saat seçilen kart
   const [ertHata, setErtHata] = useState<string | null>(null);
   const [kurallar, setKurallar] = useState<Record<string, NobetKural>>({});
@@ -2344,9 +2346,9 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
   const yukle = useCallback(async () => {
     const [{ data, count, error }, { data: k }] = await Promise.all([
       supabase.from('satis_onerileri')
-        .select('id, kural, baslik, gerekce, taslak, veri, created_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon, etiketler), ilanlar(portfoy_no, fotograflar)', { count: 'exact' })
+        .select('id, kural, baslik, gerekce, taslak, veri, created_at, ertele_at, musteri_id, ilan_id, musteriler(ad, soyad, telefon, etiketler), ilanlar(portfoy_no, fotograflar)', { count: 'exact' })
         .eq('durum', 'bekliyor').or(`ertele_at.is.null,ertele_at.lte."${new Date().toISOString()}"`)
-        .order('ertele_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id').limit(adet),
+        .order('ertele_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id').limit(1000),
       supabase.rpc('nobet_kural_istatistik'),
     ]);
     if (error) return;
@@ -2365,7 +2367,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     ]);
     setIlanNo(Object.fromEntries((il ?? []).map((x: any) => [String(x.portfoy_no), x.id])));
     setEtk(Object.fromEntries([...(data ?? []).filter((o: any) => o.musteri_id).map((o: any) => ({ id: o.musteri_id, etiketler: o.musteriler?.etiketler })), ...(mu ?? [])].filter((x: any) => x.etiketler).map((x: any) => [x.id, String(x.etiketler).trim()])));
-  }, [adet]);
+  }, []);
   useFocusEffect(useCallback(() => { yukle(); }, [yukle]));
   useEffect(() => {
     nobetDinleyiciler.add(yukle);
@@ -2382,11 +2384,39 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
     komut((sec ? `[ilan:${sec.no}] ` : '') + `[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: ${o.gerekce ?? ''}${no}: ${o.baslik}]`
       + (o.musteri_id ? ` [müşteri: ${o.musteri_id} ${ad}]` : '') + ` ${y}`);
   };
-  const karar = async (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
-    setListe(l => l.filter(x => x.id !== id));
-    setToplam(t => Math.max(0, t - 1));
-    await supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum });
-    if (liste.length <= 1) yukle(); // ekrandakiler bitti, kalanları getir
+  const kararlar = async (ids: string[], durum: 'gonderildi' | 'atlandi' | 'jarvis') => {
+    setListe(l => l.filter(x => !ids.includes(x.id)));
+    setToplam(t => Math.max(0, t - ids.length));
+    const r = await Promise.all(ids.map(id => supabase.rpc('satis_oneri_karar', { p_id: id, p_durum: durum })));
+    if (liste.length <= ids.length || r.some(x => x.error)) yukle(); // ekrandakiler bitti ya da yazılamayan var
+  };
+  const karar = (id: string, durum: 'gonderildi' | 'atlandi' | 'jarvis') => kararlar([id], durum);
+  // Müşteri kutusu: bekleyen kartları eskiden yeniye bir arada. Kutular en yeni karta (ya da erteleme vaktine) göre; müşterisiz kart tek durur.
+  const gruplar = useMemo(() => {
+    const m = new Map<string, any[]>();
+    for (const o of liste) { const k = o.musteri_id ?? o.id; m.set(k, [...(m.get(k) ?? []), o]); }
+    const son = (o: any) => new Date(o.ertele_at ?? o.created_at).getTime();
+    return [...m.entries()].map(([k, l]) => ({ k, son: Math.max(...l.map(son)), l: l.sort((a, b) => a.created_at.localeCompare(b.created_at)) }))
+      .sort((a, b) => b.son - a.son);
+  }, [liste]);
+  // Toplu cevap: tek komut, bütün kartlar içinde; hangisinin kapanacağına Jarvis karar verir (açık diğer kartları sunucu da ekler)
+  const topluYaz = async (g: { k: string; l: any[] }) => {
+    const y = (jv[g.k] ?? '').trim();
+    if (!y) return;
+    const o = g.l[g.l.length - 1];
+    const ad = [o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ');
+    const kr = kurallar[kuralKod(o.kural)];
+    const sec = jvIlan[g.k];
+    const hepsi = g.l.map(x => `${gunAy(x.created_at)} ${x.kural} ${x.baslik}${x.ilanlar?.portfoy_no && !String(x.baslik).includes(x.ilanlar.portfoy_no) ? ` (ilan #${x.ilanlar.portfoy_no})` : ''}`.replace(/[[\]]/g, '')).join('\n');
+    setJv(m => ({ ...m, [g.k]: '' }));
+    await kararlar(g.l.map(x => x.id), 'jarvis');
+    komut((sec ? `[ilan:${sec.no}] ` : '') + `[satış önerisi ${o.kural}${kr ? ` — ${kr.ad}: ${kr.aciklama}` : ''}; neden: danışman ${g.l.length} karta birden cevap veriyor:\n${hepsi}] [müşteri: ${o.musteri_id} ${ad}] ${y}`);
+  };
+  const topluErtele = async (g: { k: string; l: any[] }) => {
+    setErtHata(null);
+    const r = await Promise.all(g.l.map(x => supabase.rpc('satis_oneri_ertele', { p_id: x.id, p_zaman: null })));
+    if (r.some(x => x.error)) setErtHata(g.k);
+    yukle();
   };
   // Ertele: zaman yoksa sunucu 1 saat verir (22-08 → 08:00); vakti gelince bildirim gider, kart en üste döner
   const ertele = async (id: string, t?: Date) => {
@@ -2540,7 +2570,7 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
       <View style={styles.rkBas}>
         <Text style={{ fontSize: 14 }}>🛡</Text>
         <Text style={[styles.mono, styles.rkBaslik, { color: '#fbbf24' }]}>NÖBETÇİ</Text>
-        <Text style={[styles.mono, styles.rkSayi]}>{liste.length < toplam ? `${liste.length} / ${toplam}` : toplam}</Text>
+        <Text style={[styles.mono, styles.rkSayi]}>{gruplar.length < toplam ? `${gruplar.length} kutu · ${toplam} kart` : toplam}</Text>
         <Text style={[styles.rkLink, { marginLeft: 'auto', fontSize: 12 }]} onPress={() => setKuralAcik(true)}>Kurallar</Text>
       </View>
       <Modal visible={!!acikKart && !kartGizli} transparent animationType="fade" onRequestClose={() => setKartAcik(null)}>
@@ -2554,15 +2584,62 @@ function SatisFirsatlari({ musteriAc, ilanAc, komut }: { musteriAc: (id: string)
           </Pressable>
         </Pressable>
       </Modal>
-      {liste.map(o => (
-        <Pressable key={o.id} onPress={() => setKartAcik(o.id)}
+      {gruplar.slice(0, adet).map(g => { const o = g.l[0]; return g.l.length > 1 ? (
+        <View key={g.k} style={{ paddingTop: 12, paddingBottom: 4, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)', gap: 8 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8 }}>
+            <Text style={[styles.rkLink, { fontSize: 15, fontWeight: '800', flexShrink: 1 }]} onPress={() => musteriAc(o.musteri_id)}>
+              {etk[o.musteri_id] && etk[o.musteri_id] !== o.musteriler?.ad ? `#${etk[o.musteri_id]} ` : ''}{[o.musteriler?.ad, o.musteriler?.soyad].filter(Boolean).join(' ')}</Text>
+            <Text style={[styles.soluk, { fontSize: 12 }]}>{g.l.length} kart</Text>
+          </View>
+          <View>
+            {g.l.map(x => (
+              <Pressable key={x.id} onPress={() => setKartAcik(x.id)}
+                style={{ flexDirection: 'row', gap: 8, paddingVertical: 9, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)' }}>
+                <Text style={[styles.mono, styles.soluk, { width: 46, fontSize: 11 }]}>{gunAy(x.created_at)}</Text>
+                <Text style={[styles.govde, { flex: 1, fontSize: 13 }]}>
+                  <Text style={{ color: '#fbbf24', fontWeight: '700' }}>{kurallar[kuralKod(x.kural)]?.ad ?? x.kural}</Text> · {x.baslik}
+                </Text>
+                <Text style={styles.soluk}>›</Text>
+              </Pressable>
+            ))}
+          </View>
+          {jvIlan[g.k] && (
+            <View style={styles.secIlan}>
+              {jvIlan[g.k].foto ? <R2Image source={jvIlan[g.k].foto!} style={{ width: 44, height: 32, borderRadius: 6 }} resizeMode="cover" size="sm" /> : <Text>🏠</Text>}
+              <Text numberOfLines={1} style={{ flex: 1, color: J.yazi, fontSize: 13 }}>
+                <Text style={{ fontWeight: '700' }}>#{jvIlan[g.k].no}</Text> <Text style={{ color: J.soluk }}>{jvIlan[g.k].baslik}</Text>
+              </Text>
+              <Pressable onPress={() => setJvIlan(m => { const n = { ...m }; delete n[g.k]; return n; })} hitSlop={8}><Text style={{ color: J.soluk, fontSize: 16 }}>✕</Text></Pressable>
+            </View>
+          )}
+          <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+            <Pressable onPress={() => ilanSecAc(g.k)} hitSlop={6} style={[styles.ilanBtn, { marginRight: 0 }]}><Text style={{ fontSize: 17 }}>🏠</Text></Pressable>
+            <TextInput value={jv[g.k] ?? ''} onChangeText={v => setJv(m => ({ ...m, [g.k]: v }))}
+              placeholder={`${g.l.length} karta birden cevap yaz…`} placeholderTextColor="#4d6a80"
+              onSubmitEditing={() => topluYaz(g)} returnKeyType="send"
+              style={{ flex: 1, color: J.yazi, fontSize: 14, paddingVertical: 8, paddingHorizontal: 10, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(34,211,238,0.3)', backgroundColor: 'rgba(3,10,20,0.8)' }} />
+            <Pressable onPress={() => topluYaz(g)} disabled={!(jv[g.k] ?? '').trim()} style={[styles.satisBtn, { opacity: (jv[g.k] ?? '').trim() ? 1 : 0.5 }]}>
+              <Text style={styles.satisBtnYazi}>➤</Text>
+            </Pressable>
+          </View>
+          <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
+            <Pressable onPress={() => akisAc(o)} style={styles.satisBtn}><Text style={styles.satisBtnYazi}>📊 Bakış akışı</Text></Pressable>
+            <Pressable onPress={() => topluErtele(g)} style={styles.satisBtn}><Text style={styles.satisBtnYazi}>⏰ Hepsini 1 saat ertele</Text></Pressable>
+            <Pressable onPress={() => { if (atlaSor === g.k) { setAtlaSor(null); kararlar(g.l.map(x => x.id), 'atlandi'); } else setAtlaSor(g.k); }} style={[styles.satisBtn, { marginLeft: 'auto' }]}>
+              <Text style={styles.satisBtnYazi}>{atlaSor === g.k ? `Emin misin? ${g.l.length} kart` : 'Hepsini atla'}</Text>
+            </Pressable>
+          </View>
+          {ertHata === g.k && <Text style={{ color: '#fca5a5', fontSize: 12.5 }}>Bazı kartlar ertelenemedi, tekrar dene.</Text>}
+        </View>
+      ) : (
+        <Pressable key={g.k} onPress={() => setKartAcik(o.id)}
           style={{ paddingTop: 10, marginTop: 4, borderTopWidth: 1, borderTopColor: 'rgba(125,211,252,0.1)' }}>
           {kart(o, false)}
         </Pressable>
-      ))}
-      {liste.length < toplam && (
+      ); })}
+      {adet < gruplar.length && (
         <Pressable onPress={() => setAdet(a => a + 20)} style={{ paddingVertical: 14, alignItems: 'center' }}>
-          <Text style={[styles.rkLink, { fontSize: 13.5, fontWeight: '700' }]}>Devamını göster ({toplam - liste.length} kart daha)</Text>
+          <Text style={[styles.rkLink, { fontSize: 13.5, fontWeight: '700' }]}>Devamını göster ({gruplar.length - adet} kutu daha)</Text>
         </Pressable>
       )}
     </View>
