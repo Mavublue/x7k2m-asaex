@@ -12,6 +12,7 @@ const R = { zemin: '#0b0b0c', yazi: '#e6e4df', soluk: '#8b8983', vurgu: '#d97757
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 const TASLAK = 'claude_terminal_taslak';
 type Olay = { tur: string; metin: string; at: string };
+type Not = { id: string; metin: string; durum: string; created_at: string };
 type Sohbet = { id: string; baslik: string; son_at: string; adet: number; suruyor: boolean };
 type Istek = { id: string; metin: string; durum: string; sonuc: string | null; yeni_konu: boolean; basla_at: string | null; bitti_at: string | null; olaylar: Olay[] };
 
@@ -150,6 +151,9 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
   const [sohbet, setSohbet] = useState<string | null>(null); // null = yeni sohbet
   const [toplam, setToplam] = useState(0);
   const [panel, setPanel] = useState(false);
+  const [notlar, setNotlar] = useState<Not[]>([]); // 📱 app notları (IPA linki, PC'ye alınacaklar)
+  const [notAcik, setNotAcik] = useState(false);
+  const [kod, setKod] = useState(''); // telefon kayıt kodu
   const [aciliyor, setAciliyor] = useState(false);
   const secili = useRef<string | null>(null); // geç gelen cevap başka sohbete yazılmasın
   const adet = useRef(15);
@@ -166,17 +170,21 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
     if (secili.current !== s) return;
     setKoptu(!!error);
     setAciliyor(false);
-    if (!error && data) { setIsler(data.istekler ?? []); setToplam(data.toplam ?? 0); }
+    if (!error && data) { setIsler(data.istekler ?? []); setToplam(data.toplam ?? 0); setNotlar(data.notlar ?? []); }
   }, []);
   const sohbetleriOku = useCallback(async (): Promise<Sohbet[]> => {
     const { data, error } = await supabase.rpc('kod_sohbetler', { p_anahtar: anahtar.current });
     setKoptu(!!error);
     if (error || !data) return [];
     setSohbetler(data);
+    if (!secili.current) { // yeni sohbet ekranında da notlar güncel kalsın
+      const { data: n } = await supabase.rpc('kod_liste', { p_anahtar: anahtar.current, p_mod: 'claude', p_adet: 1 });
+      if (n) setNotlar(n.notlar ?? []);
+    }
     return data;
   }, []);
   const sohbetAc = useCallback((id: string | null) => {
-    setPanel(false);
+    setPanel(false); setNotAcik(false);
     if (id === secili.current) return;
     secili.current = id; adet.current = 15; altta.current = true;
     setSohbet(id); setIsler([]); setToplam(0); setAciliyor(!!id);
@@ -187,7 +195,7 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
       anahtar.current = await kodAnahtari();
       const { data, error } = await supabase.rpc('kod_cihaz_durum', { p_anahtar: anahtar.current });
       if (error) { setDurum('hata'); return; }
-      setDurum(data?.durum ?? 'yok');
+      setDurum(data?.durum ?? 'yok'); setKod(data?.kod ?? '');
       if (data?.durum !== 'aktif') return;
       const s = await sohbetleriOku();
       if (secili.current) liste();
@@ -197,7 +205,7 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
   useEffect(() => {
     if (!acik) return;
     altta.current = true;
-    setPanel(false);
+    setPanel(false); setNotAcik(false);
     kontrol();
     AsyncStorage.getItem(TASLAK).then(t => { if (t) setMetin(m => m || t); }).catch(() => {});
   }, [acik, kontrol]);
@@ -232,6 +240,17 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
     else if (!secili.current) sohbetAc(data as string); // yeni sohbetin kimliği = ilk isteğin id'si
     sohbetleriOku();
   };
+  const kaydet = async () => {
+    const { data, error } = await supabase.rpc('kod_cihaz_kaydet', { p_anahtar: anahtar.current, p_ad: `${Platform.OS} telefon` });
+    if (error) { Alert.alert('Kaydedilemedi', error.message); return; }
+    setDurum(data?.durum ?? 'bekliyor'); setKod(data?.kod ?? '');
+  };
+  const notKapat = async (id: string) => {
+    const { error } = await supabase.rpc('kod_not_durum', { p_anahtar: anahtar.current, p_id: id, p_durum: 'yapildi' });
+    if (error) { Alert.alert('Kapatılamadı', error.message); return; }
+    setNotlar(l => l.map(n => (n.id === id ? { ...n, durum: 'yapildi' } : n)));
+  };
+  const acikNot = notlar.filter(n => n.durum === 'acik').length;
   const durdur = async () => {
     if (!calisan) return;
     setDuruyor(calisan.id);
@@ -251,8 +270,37 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
         </View>
         {durum === 'yukleniyor' && <ActivityIndicator color={R.vurgu} style={{ marginTop: 40 }} />}
         {durum === 'hata' && <Text style={[yazi, { padding: 20 }]} onPress={kontrol}>Bağlanamadı. Tekrar denemek için dokun.</Text>}
-        {(durum === 'yok' || durum === 'bekliyor') && <Text style={[yazi, { padding: 20 }]}>Bu telefon kayıtlı değil. Önce Jarvis ekranının üstündeki 🛠 Kod Modu'ndan telefonu kaydet.</Text>}
-        {durum === 'aktif' && (
+        {durum === 'yok' && (
+          <View style={{ padding: 20, gap: 14 }}>
+            <Text style={yazi}>Claude Code sadece kayıtlı telefondan çalışır. Bu telefonu kaydet; bilgisayardan bir kez onaylanınca açılır.</Text>
+            <Pressable onPress={kaydet} style={{ borderWidth: 1, borderColor: R.vurgu, borderRadius: 6, paddingVertical: 11, alignItems: 'center' }}><Text style={[yazi, { color: R.vurgu, fontWeight: '700' }]}>Bu telefonu kaydet</Text></Pressable>
+          </View>
+        )}
+        {durum === 'bekliyor' && (
+          <View style={{ padding: 20, gap: 14 }}>
+            <Text style={yazi}>Telefon kaydedildi, onay bekliyor.</Text>
+            <Text selectable style={[yazi, { fontSize: 28, lineHeight: 36, fontWeight: '800', color: R.vurgu, letterSpacing: 6 }]}>{kod}</Text>
+            <Text style={[yazi, { color: R.soluk }]}>Bilgisayarda Claude'a: "Jarvis kod telefonunu onayla {kod}" de.</Text>
+            <Pressable onPress={kontrol} style={{ borderWidth: 1, borderColor: R.vurgu, borderRadius: 6, paddingVertical: 11, alignItems: 'center' }}><Text style={[yazi, { color: R.vurgu, fontWeight: '700' }]}>↻ Yenile</Text></Pressable>
+          </View>
+        )}
+        {durum === 'aktif' && notAcik && (
+          <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 14, paddingBottom: insets.bottom + 14 }}>
+            <Text style={[yazi, { color: R.vurgu }]} onPress={() => setNotAcik(false)}>‹ Sohbete dön</Text>
+            {!notlar.length && <Text style={[yazi, { color: R.soluk }]}>Not yok. IPA linki ve bilgisayara alınacak değişiklikler buraya düşer.</Text>}
+            {notlar.map(n => (
+              <View key={n.id} style={[{ backgroundColor: R.kutu, borderRadius: 8, padding: 10, gap: 8 }, n.durum !== 'acik' && { opacity: 0.5 }]}>
+                <Bicimli metin={n.metin} />
+                <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                  <Text style={[yazi, { fontSize: 11, color: R.soluk, flex: 1 }]}>{zamanYaz(n.created_at)}</Text>
+                  {n.durum === 'acik' ? <Pressable onPress={() => notKapat(n.id)} hitSlop={8}><Text style={[yazi, { color: R.vurgu }]}>✓ Yapıldı</Text></Pressable>
+                    : <Text style={[yazi, { fontSize: 11, color: R.soluk }]}>yapıldı</Text>}
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+        {durum === 'aktif' && !notAcik && (
           <>
             <ScrollView ref={kaydir} style={{ flex: 1 }} contentContainerStyle={{ padding: 12, gap: 18 }} keyboardDismissMode="interactive" keyboardShouldPersistTaps="handled"
               scrollEventThrottle={100}
@@ -292,6 +340,9 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
             <View style={{ width: '80%', maxWidth: 340, backgroundColor: R.kutu, borderRightWidth: 1, borderColor: R.cizgi, paddingTop: insets.top }}>
               <Pressable onPress={() => sohbetAc(null)} style={{ padding: 14, borderBottomWidth: 1, borderColor: R.cizgi }}>
                 <Text style={[yazi, { color: R.vurgu, fontWeight: '700' }]}>+ Yeni sohbet</Text>
+              </Pressable>
+              <Pressable onPress={() => { setPanel(false); setNotAcik(true); }} style={{ padding: 14, borderBottomWidth: 1, borderColor: R.cizgi }}>
+                <Text style={yazi}>📱 App notları{acikNot ? ` (${acikNot})` : ''}</Text>
               </Pressable>
               <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 12 }}>
                 {!sohbetler.length && <Text style={[yazi, { color: R.soluk, padding: 14 }]}>Henüz sohbet yok.</Text>}

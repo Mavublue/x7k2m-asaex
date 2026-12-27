@@ -1,6 +1,6 @@
 import * as SecureStore from 'expo-secure-store';
 
-// Kod Modu + Claude Code: bu telefona özel anahtar (sunucuda sadece özeti durur)
+// Claude Code: bu telefona özel anahtar (sunucuda sadece özeti durur)
 const KOD_ANAHTAR = 'jarvis_kod_anahtar';
 export async function kodAnahtari(): Promise<string> {
   let a = await SecureStore.getItemAsync(KOD_ANAHTAR);
