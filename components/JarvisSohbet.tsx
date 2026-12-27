@@ -251,6 +251,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   }
   const [metin, setMetin] = useState('');
   const [gonderiyor, setGonderiyor] = useState(false);
+  const [claudeAcik, setClaudeAcik] = useState(false);   // ⌨️ Claude Code (talimatsız, sadece kayıtlı telefon)
   const [kodAcik, setKodAcik] = useState(false);   // 🛠 Kod modu (sadece kayıtlı telefon)
   const [duzenle, setDuzenle] = useState<Record<string, any>>({});
   const [iptalSecim, setIptalSecim] = useState<Record<string, { sebep?: string; zaman?: string; fiyat?: string; kim?: string }>>({}); // ilan_durum İptal kartı: neden iptal
@@ -1432,6 +1433,10 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
               style={[styles.btn, { borderColor: '#a78bfa', marginHorizontal: 10, marginBottom: 10, alignItems: 'center' }]}>
               <Text style={[styles.btnYazi, { color: '#a78bfa' }]}>🛠 Geliştirme notları{gelSayi ? ` (${gelSayi})` : ''}</Text>
             </Pressable>
+            <Pressable onPress={() => { Keyboard.dismiss(); setYanAcik(false); setTimeout(() => setClaudeAcik(true), 350); }}
+              style={[styles.btn, { borderColor: '#d97757', marginHorizontal: 10, marginBottom: 10, alignItems: 'center' }]}>
+              <Text style={[styles.btnYazi, { color: '#d97757' }]}>⌨️ Claude Code</Text>
+            </Pressable>
           </SafeAreaView>
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,4,10,0.7)' }} onPress={() => setYanAcik(false)} />
         </View>
@@ -1520,6 +1525,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
       <AcikIslerModal acik={acikIsAcik} kapat={() => setAcikIsAcik(false)} musteriAc={musteriAc} sayiDegisti={setAcikIsSayi} />
       <KodModu acik={kodAcik} kapat={() => setKodAcik(false)} />
+      <KodModu mod="claude" acik={claudeAcik} kapat={() => setClaudeAcik(false)} />
 
       <IlanHaritaModal visible={!!harita && !haritaGizli} baslik={harita?.baslik ?? ''} yukle={harita?.yukle ?? (async () => [])} canli={harita?.canli} eksik={harita?.eksik}
         onClose={() => setHarita(null)}
@@ -1696,7 +1702,8 @@ async function kodAnahtari(): Promise<string> {
   return a;
 }
 
-function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
+function KodModu({ acik, kapat, mod = 'kod' }: { acik: boolean; kapat: () => void; mod?: 'kod' | 'claude' }) {
+  const claude = mod === 'claude';
   const insets = useSafeAreaInsets();
   const [durum, setDurum] = useState<'yukleniyor' | 'yok' | 'bekliyor' | 'aktif' | 'hata'>('yukleniyor');
   const [kod, setKod] = useState('');
@@ -1710,9 +1717,9 @@ function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
   const scrollRef = useRef<ScrollViewRef>(null);
 
   const liste = useCallback(async () => {
-    const { data, error } = await supabase.rpc('kod_liste', { p_anahtar: anahtar.current });
+    const { data, error } = await supabase.rpc('kod_liste', { p_anahtar: anahtar.current, p_mod: mod });
     if (!error && data) setVeri({ istekler: data.istekler ?? [], notlar: data.notlar ?? [] });
-  }, []);
+  }, [mod]);
   const kontrol = useCallback(async () => {
     try {
       anahtar.current = await kodAnahtari();
@@ -1739,7 +1746,7 @@ function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
     const t = metin.trim();
     if (!t || gonderiyor) return;
     setGonderiyor(true);
-    const { error } = await supabase.rpc('kod_istek_ekle', { p_anahtar: anahtar.current, p_metin: t, p_yeni_konu: yeniKonu });
+    const { error } = await supabase.rpc('kod_istek_ekle', { p_anahtar: anahtar.current, p_metin: t, p_yeni_konu: yeniKonu, p_mod: mod });
     setGonderiyor(false);
     if (error) { Alert.alert('Gönderilemedi', error.message); return; }
     setMetin(''); setYeniKonu(false); Keyboard.dismiss();
@@ -1759,10 +1766,10 @@ function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
     <Modal visible={acik} animationType="slide" onRequestClose={kapat} presentationStyle="fullScreen">
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: J.zemin, paddingTop: insets.top }}>
         <View style={[styles.ust, { gap: 10 }]}>
-          <Text style={{ fontSize: 18 }}>🛠</Text>
+          <Text style={{ fontSize: 18 }}>{claude ? '⌨️' : '🛠'}</Text>
           <View style={{ flex: 1 }}>
-            <Text style={styles.logo}>KOD MODU</Text>
-            <Text style={[styles.mono, { fontSize: 10.5, color: J.soluk }]}>Sonnet · tam yetki · sadece bu telefon</Text>
+            <Text style={styles.logo}>{claude ? 'CLAUDE CODE' : 'KOD MODU'}</Text>
+            <Text style={[styles.mono, { fontSize: 10.5, color: J.soluk }]}>{claude ? 'Opus · talimatsız · sadece bu telefon' : 'Sonnet · tam yetki · sadece bu telefon'}</Text>
           </View>
           <Pressable onPress={kapat} hitSlop={10} style={styles.ustBtn}><Text style={{ fontSize: 18, color: J.cyan }}>✕</Text></Pressable>
         </View>
@@ -1795,7 +1802,7 @@ function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
             {sekme === 'istek' ? (
               <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ padding: 14, gap: 14 }}
                 onContentSizeChange={() => scrollRef.current?.scrollToEnd({ animated: false })}>
-                {!veri.istekler.length && <Text style={styles.soluk}>Henüz istek yok. Ör: "İlan detay sayfasında fiyatın altına m² fiyatını da yaz."</Text>}
+                {!veri.istekler.length && <Text style={styles.soluk}>{claude ? 'Henüz mesaj yok. Bilgisayardaki Claude Code gibi yaz.' : 'Henüz istek yok. Ör: "İlan detay sayfasında fiyatın altına m² fiyatını da yaz."'}</Text>}
                 {veri.istekler.map(i => {
                   const [dy, dr] = durumYazi[i.durum] ?? ['', J.soluk];
                   const olay: any[] = i.olaylar ?? [];
@@ -1848,7 +1855,7 @@ function KodModu({ acik, kapat }: { acik: boolean; kapat: () => void }) {
                   <Text style={{ color: yeniKonu ? J.cyan : J.soluk, fontSize: 13 }}>{yeniKonu ? '☑' : '☐'} Yeni konu (öncekini unut)</Text>
                 </Pressable>
                 <View style={styles.yaz}>
-                  <TextInput value={metin} onChangeText={setMetin} multiline placeholder="Ne değişsin? (web, sunucu, veritabanı…)" placeholderTextColor={J.soluk}
+                  <TextInput value={metin} onChangeText={setMetin} multiline placeholder={claude ? "Claude'a yaz…" : 'Ne değişsin? (web, sunucu, veritabanı…)'} placeholderTextColor={J.soluk}
                     style={{ flex: 1, color: J.yazi, fontSize: 15, maxHeight: 140, paddingVertical: 8 }} />
                   <GonderBtn aktif={!!metin.trim() && !gonderiyor} yukleniyor={gonderiyor} onPress={gonder} />
                 </View>
