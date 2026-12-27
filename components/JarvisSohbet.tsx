@@ -176,6 +176,7 @@ function satisAyir(t: string) {
   const gerekce = (n ? n[1] : neden).split('\n').map(s => s.trim()).filter(Boolean);
   return { kod, kad: kad?.trim(), acik: acik?.trim(), ozet: n ? n[2].trim() : '', gerekce, musteri: musteri?.trim(), yazi: yazi.trim() };
 }
+const SOHBET_ONEK_RE = /^🏠 #\d+ · /; // ilan sohbeti başlığı
 function BenMetni({ metin, ilanModu }: { metin: string; ilanModu: boolean }) {
   const [detay, setDetay] = useState(false);
   const m = metin.match(ILAN_ONEK_RE);
@@ -337,11 +338,13 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
   useFocusEffect(useCallback(() => { setKbPad(0); }, []));
 
   const sohbetleriYukle = useCallback(async () => {
-    const { data } = await supabase.from('jarvis_sohbetler').select('id, baslik, guncelleme_at')
-      .order('guncelleme_at', { ascending: false }).limit(100);
+    if (ilanModu && !ilanNoStr) return []; // portföy numarası yoksa sohbet ilana bağlanamaz
+    let q = supabase.from('jarvis_sohbetler').select('id, baslik, guncelleme_at');
+    if (ilanModu) q = q.like('baslik', `🏠 #${ilanNoStr} ·%`); // ilan penceresi: sadece bu ilanın sohbetleri
+    const { data } = await q.order('guncelleme_at', { ascending: false }).limit(100);
     if (data) setSohbetler(data as Sohbet[]);
     return (data ?? []) as Sohbet[];
-  }, []);
+  }, [ilanModu, ilanNoStr]);
 
   // İlk açılış: son seçili sohbet (varsa), yoksa yeni sohbet
   useEffect(() => {
@@ -350,11 +353,11 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
         sohbetleriYukle(),
         AsyncStorage.getItem(seciliKey).catch(() => null),
       ]);
-      if (ilanModu) { // ilanın son sohbeti (listede 100'den eskiyse de bul)
-        if (kayitli && liste.some(s => s.id === kayitli)) setSecili(kayitli);
+      if (ilanModu) { // ilanın son sohbeti (web/app ortak); arada yeni mesaj yazıldıysa onu bozma
+        if (liste.length) setSecili(p => p ?? liste[0].id);
         else if (kayitli) {
           const { data } = await supabase.from('jarvis_sohbetler').select('id').eq('id', kayitli).maybeSingle();
-          if (data) setSecili(kayitli);
+          if (data) setSecili(p => p ?? kayitli);
         }
       } else if (kayitli && liste.some(s => s.id === kayitli) && !raporRef.current) setSecili(kayitli);
       setHazir(true);
@@ -631,7 +634,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
   function sohbetIslem(s: Sohbet) {
     Alert.alert(s.baslik, undefined, [
-      { text: 'Yeniden adlandır', onPress: () => setAdDegis({ id: s.id, baslik: s.baslik }) },
+      { text: 'Yeniden adlandır', onPress: () => setAdDegis({ id: s.id, baslik: ilanModu ? s.baslik.replace(SOHBET_ONEK_RE, '') : s.baslik }) },
       {
         text: 'Sil', style: 'destructive', onPress: () => Alert.alert('Sohbet silinsin mi?', s.baslik, [
           { text: 'Vazgeç', style: 'cancel' },
@@ -651,7 +654,10 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
 
   async function adKaydet() {
     if (!adDegis) return;
-    const b = adDegis.baslik.trim();
+    let b = adDegis.baslik.trim();
+    // İlan sohbeti "🏠 #NO ·" önekiyle bulunur; ad değişince önek korunur
+    const onek = sohbetler.find(s => s.id === adDegis.id)?.baslik.match(SOHBET_ONEK_RE)?.[0];
+    if (b && onek && !SOHBET_ONEK_RE.test(b)) b = onek + b;
     if (b) await supabase.from('jarvis_sohbetler').update({ baslik: b.slice(0, 120) }).eq('id', adDegis.id);
     setAdDegis(null);
     sohbetleriYukle();
@@ -1176,11 +1182,9 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
               <Text style={{ fontSize: 17 }}>🏠</Text>
             </Pressable>
           )}
-          {!ilanModu && (
-            <Pressable onPress={() => { Keyboard.dismiss(); sohbetleriYukle(); setYanAcik(true); }} hitSlop={8} style={styles.ustBtn}>
-              <Text style={{ fontSize: 18, color: J.cyan }}>☰</Text>
-            </Pressable>
-          )}
+          <Pressable onPress={() => { Keyboard.dismiss(); sohbetleriYukle(); setYanAcik(true); }} hitSlop={8} style={styles.ustBtn}>
+            <Text style={{ fontSize: 18, color: J.cyan }}>☰</Text>
+          </Pressable>
           <Orb boyut={30} durum={calisiyor ? 'dusun' : sonHata ? 'hata' : 'bos'} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.logo}>J.A.R.V.I.S</Text>
@@ -1414,7 +1418,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                       style={[styles.sohbetSatir, aktif && { backgroundColor: 'rgba(34,211,238,0.13)' }]}>
                       {aktif && <View style={styles.aktifCizgi} />}
                       <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: aktif ? '700' : '500', color: aktif ? '#fff' : '#b9d3e3' }}>{s.baslik}</Text>
+                        <Text numberOfLines={1} style={{ fontSize: 14, fontWeight: aktif ? '700' : '500', color: aktif ? '#fff' : '#b9d3e3' }}>{ilanModu ? s.baslik.replace(SOHBET_ONEK_RE, '') : s.baslik}</Text>
                         <Text style={[styles.mono, { fontSize: 10.5, color: J.soluk }]}>{kisaTarih(s.guncelleme_at)}</Text>
                       </View>
                       <Pressable onPress={() => sohbetIslem(s)} hitSlop={8} style={{ padding: 4 }}>
@@ -1425,6 +1429,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
                 );
               })}
             </ScrollView>
+            {!ilanModu && <>
             <LimitKutu yenile={calisiyor || yanAcik} />
             <Pressable onPress={() => { setYanAcik(false); hafizaYukle(); setTimeout(() => setHafizaAcik(true), 350); }}
               style={[styles.btn, { borderColor: J.mavi, margin: 10, alignItems: 'center' }]}>
@@ -1438,6 +1443,7 @@ export default function JarvisSohbet({ ilan, kapat }: { ilan?: JarvisIlan; kapat
               style={[styles.btn, { borderColor: '#d97757', marginHorizontal: 10, marginBottom: 10, alignItems: 'center' }]}>
               <Text style={[styles.btnYazi, { color: '#d97757' }]}>⌨️ Claude Code</Text>
             </Pressable>
+            </>}
           </SafeAreaView>
           <Pressable style={{ flex: 1, backgroundColor: 'rgba(0,4,10,0.7)' }} onPress={() => setYanAcik(false)} />
         </View>
