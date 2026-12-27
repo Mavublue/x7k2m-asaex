@@ -12,10 +12,17 @@ const R = { zemin: '#0b0b0c', yazi: '#e6e4df', soluk: '#8b8983', vurgu: '#d97757
 const MONO = Platform.select({ ios: 'Menlo', default: 'monospace' });
 const TASLAK = 'claude_terminal_taslak';
 type Olay = { tur: string; metin: string; at: string };
+type Sohbet = { id: string; baslik: string; son_at: string; adet: number; suruyor: boolean };
 type Istek = { id: string; metin: string; durum: string; sonuc: string | null; yeni_konu: boolean; basla_at: string | null; bitti_at: string | null; olaylar: Olay[] };
 
 const yazi = { fontFamily: MONO, fontSize: 13, lineHeight: 19, color: R.yazi } as const;
 const suruyor = (i: Istek) => i.durum === 'bekliyor' || i.durum === 'calisiyor';
+const zamanYaz = (t: string) => {
+  const d = new Date(t);
+  const saat = d.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+  const gun = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 86400000);
+  return gun === 0 ? saat : gun === 1 ? `Dün ${saat}` : d.toLocaleDateString('tr-TR', { day: '2-digit', month: '2-digit', year: '2-digit' });
+};
 const sureYaz = (sn: number) => (sn < 60 ? `${sn} sn` : `${Math.floor(sn / 60)} dk ${sn % 60} sn`);
 
 // **kalın**, `kod`, [yazı](adres), çıplak adres
@@ -111,7 +118,6 @@ const Is = memo(function Is({ i }: { i: Istek }) {
   const ayni = son >= 0 && !!sonuc && sonuc.startsWith(olay[son].metin.slice(0, 3900));
   return (
     <View style={{ gap: 8 }}>
-      {i.yeni_konu && <Text style={[yazi, { fontSize: 11, color: R.soluk, textAlign: 'center' }]}>──── yeni konu ────</Text>}
       <View style={{ flexDirection: 'row', backgroundColor: R.kutu, borderRadius: 6, padding: 8 }}>
         <Text style={[yazi, { color: R.vurgu, width: 18, fontWeight: '700' }]}>{'>'}</Text>
         <Text selectable style={[yazi, { flex: 1, color: '#fff' }]}>{i.metin}</Text>
@@ -140,7 +146,13 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
   const [isler, setIsler] = useState<Istek[]>([]);
   const [koptu, setKoptu] = useState(false);
   const [metin, setMetin] = useState('');
-  const [yeniKonu, setYeniKonu] = useState(false);
+  const [sohbetler, setSohbetler] = useState<Sohbet[]>([]);
+  const [sohbet, setSohbet] = useState<string | null>(null); // null = yeni sohbet
+  const [toplam, setToplam] = useState(0);
+  const [panel, setPanel] = useState(false);
+  const [aciliyor, setAciliyor] = useState(false);
+  const secili = useRef<string | null>(null); // geç gelen cevap başka sohbete yazılmasın
+  const adet = useRef(15);
   const [gonderiyor, setGonderiyor] = useState(false);
   const [duruyor, setDuruyor] = useState<string | null>(null);
   const anahtar = useRef('');
@@ -148,22 +160,44 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
   const kaydir = useRef<ScrollViewRef>(null);
 
   const liste = useCallback(async () => {
-    const { data, error } = await supabase.rpc('kod_liste', { p_anahtar: anahtar.current, p_mod: 'claude' });
+    const s = secili.current;
+    if (!s) return;
+    const { data, error } = await supabase.rpc('kod_liste', { p_anahtar: anahtar.current, p_mod: 'claude', p_sohbet: s, p_adet: adet.current });
+    if (secili.current !== s) return;
     setKoptu(!!error);
-    if (!error && data) setIsler(data.istekler ?? []);
+    setAciliyor(false);
+    if (!error && data) { setIsler(data.istekler ?? []); setToplam(data.toplam ?? 0); }
   }, []);
+  const sohbetleriOku = useCallback(async (): Promise<Sohbet[]> => {
+    const { data, error } = await supabase.rpc('kod_sohbetler', { p_anahtar: anahtar.current });
+    setKoptu(!!error);
+    if (error || !data) return [];
+    setSohbetler(data);
+    return data;
+  }, []);
+  const sohbetAc = useCallback((id: string | null) => {
+    setPanel(false);
+    if (id === secili.current) return;
+    secili.current = id; adet.current = 15; altta.current = true;
+    setSohbet(id); setIsler([]); setToplam(0); setAciliyor(!!id);
+    liste();
+  }, [liste]);
   const kontrol = useCallback(async () => {
     try {
       anahtar.current = await kodAnahtari();
       const { data, error } = await supabase.rpc('kod_cihaz_durum', { p_anahtar: anahtar.current });
       if (error) { setDurum('hata'); return; }
       setDurum(data?.durum ?? 'yok');
-      if (data?.durum === 'aktif') liste();
+      if (data?.durum !== 'aktif') return;
+      const s = await sohbetleriOku();
+      if (secili.current) liste();
+      else if (s.length) sohbetAc(s[0].id); // ilk açılışta son sohbet
     } catch { setDurum('hata'); }
-  }, [liste]);
+  }, [liste, sohbetleriOku, sohbetAc]);
   useEffect(() => {
     if (!acik) return;
     altta.current = true;
+    setPanel(false);
     kontrol();
     AsyncStorage.getItem(TASLAK).then(t => { if (t) setMetin(m => m || t); }).catch(() => {});
   }, [acik, kontrol]);
@@ -176,17 +210,27 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
     return () => clearInterval(t);
   }, [acik, durum, surer, liste]);
 
+  useEffect(() => { // panel açıkken süren iş işareti güncel kalsın
+    if (!acik || !panel || durum !== 'aktif') return;
+    sohbetleriOku();
+    const t = setInterval(sohbetleriOku, 5000);
+    return () => clearInterval(t);
+  }, [acik, panel, durum, sohbetleriOku]);
+
   const yaz = (t: string) => { setMetin(t); AsyncStorage.setItem(TASLAK, t).catch(() => {}); };
   const gonder = async () => {
     const t = metin.trim();
     if (!t || gonderiyor) return;
     setGonderiyor(true);
-    const { error } = await supabase.rpc('kod_istek_ekle', { p_anahtar: anahtar.current, p_metin: t, p_yeni_konu: yeniKonu, p_mod: 'claude' });
+    const s = secili.current;
+    const { data, error } = await supabase.rpc('kod_istek_ekle', { p_anahtar: anahtar.current, p_metin: t, p_yeni_konu: !s, p_mod: 'claude', p_sohbet: s });
     setGonderiyor(false);
     if (error) { Alert.alert('Gönderilemedi', error.message); return; }
-    yaz(''); setYeniKonu(false); Keyboard.dismiss();
+    yaz(''); Keyboard.dismiss();
     altta.current = true;
-    liste();
+    if (s) liste();
+    else if (!secili.current) sohbetAc(data as string); // yeni sohbetin kimliği = ilk isteğin id'si
+    sohbetleriOku();
   };
   const durdur = async () => {
     if (!calisan) return;
@@ -197,9 +241,10 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
   };
 
   return (
-    <Modal visible={acik} animationType="slide" onRequestClose={kapat} presentationStyle="fullScreen">
+    <Modal visible={acik} animationType="slide" onRequestClose={() => (panel ? setPanel(false) : kapat())} presentationStyle="fullScreen">
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={{ flex: 1, backgroundColor: R.zemin, paddingTop: insets.top }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderColor: R.cizgi }}>
+          {durum === 'aktif' && <Pressable onPress={() => { Keyboard.dismiss(); setPanel(true); }} hitSlop={12} style={{ marginRight: 14 }}><Text style={{ fontSize: 18, color: R.yazi }}>☰</Text></Pressable>}
           <Text style={[yazi, { flex: 1, fontWeight: '700', fontSize: 14 }]}><Text style={{ color: R.vurgu }}>✳ </Text>Claude Code <Text style={{ color: R.soluk, fontWeight: '400', fontSize: 11 }}>Opus</Text></Text>
           {koptu && <Text style={[yazi, { color: '#fbbf24', fontSize: 11, marginRight: 12 }]}>bağlantı yok</Text>}
           <Pressable onPress={kapat} hitSlop={12}><Text style={{ fontSize: 18, color: R.yazi }}>✕</Text></Pressable>
@@ -213,7 +258,13 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
               scrollEventThrottle={100}
               onScroll={e => { const n = e.nativeEvent; altta.current = n.contentOffset.y + n.layoutMeasurement.height > n.contentSize.height - 80; }}
               onContentSizeChange={() => { if (altta.current) kaydir.current?.scrollToEnd({ animated: false }); }}>
-              {!isler.length && <Text style={[yazi, { color: R.soluk }]}>Bilgisayardaki Claude Code gibi yaz.</Text>}
+              {aciliyor && <ActivityIndicator color={R.vurgu} />}
+              {!isler.length && !aciliyor && <Text style={[yazi, { color: R.soluk }]}>{sohbet ? '' : 'Yeni sohbet. '}Bilgisayardaki Claude Code gibi yaz.</Text>}
+              {toplam > isler.length && isler.length > 0 && (
+                <Pressable onPress={() => { adet.current += 15; altta.current = false; liste(); }} hitSlop={8}>
+                  <Text style={[yazi, { fontSize: 11.5, color: R.vurgu, textAlign: 'center' }]}>↑ Daha eskileri göster ({toplam - isler.length})</Text>
+                </Pressable>
+              )}
               {isler.map(i => <Is key={i.id} i={i} />)}
             </ScrollView>
             <View style={{ borderTopWidth: 1, borderColor: R.cizgi, padding: 10, paddingBottom: Math.max(insets.bottom, 10), gap: 8 }}>
@@ -233,11 +284,27 @@ export default function ClaudeTerminal({ acik, kapat }: { acik: boolean; kapat: 
                   <Text style={{ color: R.vurgu, fontSize: 18, fontWeight: '800' }}>⏎</Text>
                 </Pressable>
               </View>
-              <Pressable onPress={() => setYeniKonu(v => !v)} hitSlop={6}>
-                <Text style={[yazi, { fontSize: 11.5, color: yeniKonu ? R.vurgu : R.soluk }]}>{yeniKonu ? '☑' : '☐'} Yeni konu</Text>
-              </Pressable>
             </View>
           </>
+        )}
+        {panel && (
+          <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, flexDirection: 'row' }}>
+            <View style={{ width: '80%', maxWidth: 340, backgroundColor: R.kutu, borderRightWidth: 1, borderColor: R.cizgi, paddingTop: insets.top }}>
+              <Pressable onPress={() => sohbetAc(null)} style={{ padding: 14, borderBottomWidth: 1, borderColor: R.cizgi }}>
+                <Text style={[yazi, { color: R.vurgu, fontWeight: '700' }]}>+ Yeni sohbet</Text>
+              </Pressable>
+              <ScrollView contentContainerStyle={{ paddingBottom: insets.bottom + 12 }}>
+                {!sohbetler.length && <Text style={[yazi, { color: R.soluk, padding: 14 }]}>Henüz sohbet yok.</Text>}
+                {sohbetler.map(s => (
+                  <Pressable key={s.id} onPress={() => sohbetAc(s.id)} style={{ paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 1, borderColor: R.cizgi, borderLeftWidth: 3, borderLeftColor: s.id === sohbet ? R.vurgu : 'transparent', backgroundColor: s.id === sohbet ? R.zemin : undefined }}>
+                    <Text numberOfLines={2} style={[yazi, s.id === sohbet && { color: '#fff' }]}>{s.baslik.replace(/\s+/g, ' ')}</Text>
+                    <Text style={[yazi, { fontSize: 11, color: s.suruyor ? R.vurgu : R.soluk }]}>{s.suruyor ? '✳ çalışıyor · ' : ''}{zamanYaz(s.son_at)} · {s.adet} mesaj</Text>
+                  </Pressable>
+                ))}
+              </ScrollView>
+            </View>
+            <Pressable onPress={() => setPanel(false)} accessibilityLabel="Sohbet listesini kapat" style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.55)' }} />
+          </View>
         )}
       </KeyboardAvoidingView>
     </Modal>
