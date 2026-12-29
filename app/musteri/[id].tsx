@@ -22,6 +22,7 @@ import TelefonInput from '../../components/TelefonInput';
 import PersistentTabBar from '../../components/PersistentTabBar';
 import SabitKaydetButon from '../../components/SabitKaydetButon';
 import DateTimePicker from '@react-native-community/datetimepicker';
+import JarvisSohbet from '../../components/JarvisSohbet';
 import YeniIlanlarHaritaModal from '../../components/YeniIlanlarHaritaModal';
 
 const ILLER = TURKIYE;
@@ -347,6 +348,7 @@ export default function MusteriDetayScreen() {
   // Link paylaş
   const [linkModal, setLinkModal] = useState(false);
   const [yeniIlanlarAcik, setYeniIlanlarAcik] = useState(false);
+  const [jarvisAcik, setJarvisAcik] = useState(false);
   const [linkTumIlanlar, setLinkTumIlanlar] = useState<Ilan[]>([]);
   const [linkSecimIds, setLinkSecimIds] = useState<string[]>([]);
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -639,6 +641,14 @@ export default function MusteriDetayScreen() {
     setUzatHedefToken(hedefToken ?? null);
     setTokenUzatSaat('24');
     setTokenUzatModal(true);
+  }
+
+  // Jarvis not/istek/görev/paylaşım yazmış olabilir → pencere kapanınca sayfa yenilenir
+  function jarvisKapat() {
+    setJarvisAcik(false);
+    fetchMusteri();
+    if (eslesenYuklendi) fetchEslesenIlanlar();
+    if (paylasimAcik) fetchPaylasim(true);
   }
 
   async function tokenUzatKaydet() {
@@ -1198,6 +1208,9 @@ export default function MusteriDetayScreen() {
                   )}
                 </TouchableOpacity>
               )}
+              <TouchableOpacity style={styles.linkBtn} onPress={() => setJarvisAcik(true)}>
+                <Text style={styles.linkBtnText}>🤖</Text>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.duzenleBtn} onPress={() => { setDuzenle(true); fetchTumOzellikler(); }}>
                 <Text style={styles.duzenleBtnText}>✏️ Düzenle</Text>
               </TouchableOpacity>
@@ -2398,6 +2411,13 @@ export default function MusteriDetayScreen() {
             </View>
           </View>
         </View>
+      </Modal>
+
+      {/* 🤖 Jarvis: bu müşteri hakkında sohbet (ortak bileşen, müşteri modu) */}
+      <Modal visible={jarvisAcik} animationType="slide" presentationStyle="fullScreen" onRequestClose={jarvisKapat}>
+        {jarvisAcik && (
+          <JarvisSohbet musteri={{ id: musteri.id, ad: `${musteri.ad ?? ''} ${musteri.soyad ?? ''}`.trim(), etiket: musteri.etiketler ?? null }} kapat={jarvisKapat} />
+        )}
       </Modal>
 
       <Modal visible={bildirimPopup} transparent animationType="fade" onRequestClose={() => setBildirimPopup(false)}>
