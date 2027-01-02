@@ -37,7 +37,7 @@ import PersistentTabBar from '../../components/PersistentTabBar';
 import { Ilan } from '../../types';
 
 import { musteriSirala } from '../../lib/musteriSirala';
-import { SEBEPLER, ZAMANLAR } from '../../components/IptalSebepAlani';
+import SatisGecmisi from '../../components/SatisGecmisi';
 function ZoomableImage({ uri, onZoomChange }: { uri: string; onZoomChange: (z: boolean) => void }) {
   const pinchRef = useRef(null);
   const panRef = useRef(null);
@@ -257,8 +257,6 @@ export default function IlanDetayScreen() {
   // 🚫 Bu ilanı istemeyen müşteriler + sebepleri (Jarvis ilan_red kartıyla kaydedilir; 12-05)
   const [itirazlar, setItirazlar] = useState<any[]>([]);
   const [musteriPopup, setMusteriPopup] = useState<string | null>(null);
-  const [satis, setSatis] = useState<any>(null); // ilan_satis: kim kaç paraya aldı
-  const [iptalSebep, setIptalSebep] = useState<any>(null); // ilan_iptal_sebep: satıldı/kaldırıldı + zaman + fiyat + kim sattı (müşteriye gitmez)
   const [itirazAcik, setItirazAcik] = useState(false);
   const [telefon, setTelefon] = useState('');
   const [eslesModal, setEslesModal] = useState(false);
@@ -321,10 +319,6 @@ export default function IlanDetayScreen() {
     supabase.from('musteri_ilan_red').select('id, musteri_id, sebep, fiyat, updated_at, musteriler(ad, soyad, etiketler)')
       .eq('ilan_id', id).order('updated_at', { ascending: false })
       .then(({ data }) => setItirazlar(data ?? []));
-    supabase.from('ilan_satis').select('satis_fiyati, tarih, musteri_id, musteriler(ad, soyad, etiketler)')
-      .eq('ilan_id', id).maybeSingle().then(({ data }) => setSatis(data ?? null));
-    supabase.from('ilan_iptal_sebep').select('sebep, zaman, tarih_en_erken, tarih_en_gec, satis_fiyati, kim')
-      .eq('ilan_id', id).maybeSingle().then(({ data }) => setIptalSebep(data ?? null));
   }, [id]);
 
   useEffect(() => {
@@ -463,6 +457,8 @@ export default function IlanDetayScreen() {
     if (ozellikler?.length) {
       await supabase.from('ilan_ozellikler').insert(ozellikler.map(o => ({ ilan_id: newId, ozellik_id: o.ozellik_id })));
     }
+    const { error: gErr } = await supabase.rpc('ilan_satis_gecmis_kopyala', { p_kaynak: id, p_hedef: newId });
+    if (gErr) console.error('satış geçmişi kopyalanamadı', gErr.message);
     router.push(`/ilan/duzenle/${newId}` as any);
   }
 
@@ -785,25 +781,8 @@ export default function IlanDetayScreen() {
       </View>
 
       <ScrollView showsVerticalScrollIndicator={false}>
-        {/* ⛔ İptal bilgisi: satıldı/kaldırıldı + zaman + fiyat + kim sattı (ilan_iptal_sebep, Jarvis İptal kartı) */}
-        {iptalSebep && ilan?.durum === 'İptal' && !musteriGorunum && (() => {
-        const gun = (d?: string | null) => d ? String(d).split('-').reverse().join('.') : '';
-        const sebepYazi = SEBEPLER.find(([k]) => k === iptalSebep.sebep)?.[1] ?? iptalSebep.sebep;
-        const zamanYazi = ZAMANLAR.find(([k]) => k === iptalSebep.zaman)?.[1];
-        const aralik = iptalSebep.tarih_en_erken && iptalSebep.tarih_en_gec ? ` (${gun(iptalSebep.tarih_en_erken)} – ${gun(iptalSebep.tarih_en_gec)} arası)` : '';
-        const parcalar = [
-          zamanYazi ? `yaklaşık ${zamanYazi.toLowerCase()}${aralik}` : '',
-          iptalSebep.satis_fiyati > 0 ? `${(Number(iptalSebep.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml` : '',
-          iptalSebep.kim ?? '',
-        ].filter(Boolean);
-        return (
-          <View style={[styles.section, { backgroundColor: '#fef2f2', borderColor: '#fecaca', borderWidth: 1 }]}>
-            <Text style={{ fontSize: 14, color: '#991b1b', lineHeight: 22 }}>
-              ⛔ <Text style={{ fontWeight: '700' }}>{sebepYazi}</Text>{parcalar.length ? ' · ' + parcalar.join(' · ') : ''}
-            </Text>
-          </View>
-        );
-        })()}
+        {/* 💰/⛔ Satış + iptal kaydı ve önceki satışlar (müşteri görmez) */}
+        {ilan && !musteriGorunum && <SatisGecmisi ilanId={id as string} durum={ilan.durum} onMusteri={setMusteriPopup} kutuStyle={styles.section} />}
 
         {/* Temizlenip onay bekleyen foto var → onaylamayı hatırlat */}
         {onayBekleyen > 0 && (
@@ -974,16 +953,6 @@ export default function IlanDetayScreen() {
                   ? <Text style={styles.aciklama}>{ilan.musteri_aciklamasi}</Text>
                   : <Text style={styles.aciklamaYok}>Müşteri açıklaması eklenmemiş</Text>
               )}
-            </View>
-          )}
-
-          {/* 💰 Satış bilgisi: kim kaç paraya aldı (ilan_satis) */}
-          {satis && !musteriGorunum && (
-            <View style={[styles.section, { backgroundColor: '#ecfdf5', borderColor: '#a7f3d0', borderWidth: 1 }]}>
-              <Text style={{ fontSize: 14, color: '#065f46' }}>
-                💰 <Text style={[{ fontWeight: '700' }, satis.musteri_id && satis.musteriler && { color: '#1d4ed8', textDecorationLine: 'underline' }]}
-                  onPress={satis.musteri_id && satis.musteriler ? () => setMusteriPopup(satis.musteri_id) : undefined}>{satis.musteriler?.etiketler ? `#${String(satis.musteriler.etiketler).trim()} ` : ''}{[satis.musteriler?.ad, satis.musteriler?.soyad].filter(Boolean).join(' ') || 'Müşteri'}</Text> {(Number(satis.satis_fiyati) / 1e6).toLocaleString('tr-TR', { maximumFractionDigits: 3 })} ml'ye aldı · {String(satis.tarih).split('-').reverse().join('.')}
-              </Text>
             </View>
           )}
 

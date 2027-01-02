@@ -99,6 +99,7 @@ export default function IlanDuzenleScreen() {
   const [odaSayisi, setOdaSayisi] = useState('');
   const [tip, setTip] = useState('Satılık');
   const [durum, setDurum] = useState('Aktif');
+  const [ilkDurum, setIlkDurum] = useState('Aktif');
   const [fotoDragging, setFotoDragging] = useState(false);
   const [secilenKategoriler, setSecilenKategoriler] = useState<string[]>(['Daire']);
   const [aciklama, setAciklama] = useState('');
@@ -238,6 +239,7 @@ export default function IlanDuzenleScreen() {
         setOdaSayisi(ilan.oda_sayisi ?? '');
         setTip(ilan.tip);
         setDurum((ilan as any).durum ?? 'Aktif');
+        setIlkDurum((ilan as any).durum ?? 'Aktif');
         setSecilenKategoriler(ilan.kategori ? ilan.kategori.split(',').map(s => s.trim()).filter(Boolean) : []);
         setAciklama(ilan.aciklama ?? '');
         setMusteriAciklamasi(ilan.musteri_aciklamasi ?? '');
@@ -393,6 +395,11 @@ export default function IlanDuzenleScreen() {
       (!banyoNetOdaOpsiyonel && (!banyoSayisi || !netM2 || !odaSayisi));
     if (eksik) {
       Alert.alert('Eksik Bilgi', 'Lütfen zorunlu (*) alanları doldurun.');
+      return;
+    }
+    // Yeni İptal'de sebep zorunlu (önceden İptal olan eski ilanı düzenlerken sorulmaz)
+    if (durum === 'İptal' && ilkDurum !== 'İptal' && !iptal.sebep) {
+      Alert.alert('Neden iptal?', 'Satıldı, Satıştan kaldırıldı veya Bilmiyorum seç.');
       return;
     }
     if (videoUrl.trim() && !youtubeId(videoUrl)) {
